@@ -927,4 +927,27 @@ public class ClientTests
         var result = await client.Events.RetrieveAsync("ev_1");
         Assert.IsType<long>(result["expiresAt"]);
     }
+
+    [Fact]
+    public async Task TicketReleasePricesCarryCentsAndTheUserAgentCarriesTheVersion()
+    {
+        var (client, handler) = Build(new[]
+        {
+            Ok("{\"releases\":[{\"id\":\"rel_0123456789ab\",\"price\":12.5,\"previousPrice\":19.99}]}"),
+            Ok("{\"releases\":[]}"),
+        });
+
+        var listed = await client.Events.ListTicketReleasesAsync("ev_1");
+        Assert.NotNull(listed["releases"]);
+        await client.Events.UpdateTicketReleasesAsync("ev_1", new TicketReleaseReplaceRequest
+        {
+            Releases = new[] { new TicketReleaseInput { Name = "Early", Price = 12.50m, PreviousPrice = 19.99m } },
+        });
+
+        using var update = JsonDocument.Parse(handler.Calls[1].Body!);
+        var release = update.RootElement.GetProperty("releases")[0];
+        Assert.Equal(12.50m, release.GetProperty("price").GetDecimal());
+        Assert.Equal(19.99m, release.GetProperty("previousPrice").GetDecimal());
+        Assert.Equal("seatlayer-dotnet/0.10.0", handler.Calls[0].Headers.UserAgent.ToString());
+    }
 }

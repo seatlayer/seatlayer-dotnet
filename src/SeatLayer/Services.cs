@@ -363,10 +363,10 @@ public sealed class TicketReleaseInput
     public required string Name { get; set; }
     /// <summary>Category key, or null/omitted for every non-tiered category.</summary>
     public string? CategoryKey { get; set; }
-    /// <summary>Integer price in major currency units.</summary>
-    public required int Price { get; set; }
-    /// <summary>Optional prior integer price in major currency units.</summary>
-    public int? PreviousPrice { get; set; }
+    /// <summary>Price in major currency units; cents allowed up to the currency's decimals (12.50 EUR, not 12.345).</summary>
+    public required decimal Price { get; set; }
+    /// <summary>Optional prior price in major currency units, with the same decimals rule.</summary>
+    public decimal? PreviousPrice { get; set; }
     /// <summary>Optional maximum quantity; null/omitted means unlimited.</summary>
     public int? Quota { get; set; }
     /// <summary>Optional inclusive start timestamp in epoch milliseconds.</summary>
