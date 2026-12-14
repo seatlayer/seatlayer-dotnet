@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 (2026-12-14)
+
+- Offer prices can have cents: `TicketReleaseInput.Price` is now `decimal` (was `int`) and
+  `PreviousPrice` is `decimal?` (was `int?`), so `UpdateTicketReleasesAsync` can send 12.50. Whole
+  prices send exactly as before. **Breaking at compile time** for code that reads these properties
+  into an `int`. Reading offers was already untyped, so 0.9.0 reads prices with cents.
+- The `User-Agent` header now carries the version (`seatlayer-dotnet/0.10.0`).
+
 ## 0.9.0 (2026-11-11)
 
 - Season seats: `SeasonsService.SetAsideSeasonBlockAsync` (`POST /v1/seasons/:key/block`),

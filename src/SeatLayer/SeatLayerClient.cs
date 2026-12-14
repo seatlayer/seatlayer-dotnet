@@ -35,6 +35,10 @@ internal enum MutationRetryPolicy
 /// </remarks>
 public sealed class SeatLayerClient : IDisposable
 {
+    /// <summary>The User-Agent sent on every request; it carries the package version so the API can tell SDK versions apart.</summary>
+    internal static readonly string UserAgent =
+        "seatlayer-dotnet/" + (typeof(SeatLayerClient).Assembly.GetName().Version?.ToString(3) ?? "0.0.0");
+
     private sealed record BinaryPayload(byte[] Bytes, string ContentType);
 
     /// <summary>The public API.</summary>
@@ -257,7 +261,7 @@ public sealed class SeatLayerClient : IDisposable
             using var request = new HttpRequestMessage(method, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _secretKey);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-            request.Headers.UserAgent.ParseAdd("seatlayer-dotnet");
+            request.Headers.UserAgent.ParseAdd(UserAgent);
             if (resolvedKey is not null)
             {
                 request.Headers.Add("Idempotency-Key", resolvedKey);
