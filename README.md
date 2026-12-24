@@ -42,7 +42,7 @@ dotnet add package SeatLayer
 Or pin it in your project file:
 
 ```xml
-<PackageReference Include="SeatLayer" Version="0.9.0" />
+<PackageReference Include="SeatLayer" Version="0.11.0" />
 ```
 
 `SeatLayer` is published on NuGet. Requires .NET 8 or newer. **No package dependencies**: `HttpClient`, `System.Text.Json` and
@@ -284,6 +284,55 @@ await client.Inventory.BookBestAvailableAsync(eventKey,
 await client.Inventory.BoxOfficeBookAsync(eventKey, new[] { "A-1", "A-2" }, "comp-14");
 ```
 
+## Guest lists and prices
+
+Put named guests on an event and give each one a personal link to choose their seats.
+`client.Guests` adds them one by one, from a file or from a tool that sends you rows, gives them
+seats, and tells you what changed. The event says who may book: `guests` (only the people on its
+list) or `both` (guests choose first, then everyone), with SeatLayer checkout or free bookings.
+
+```csharp
+var created = await client.Events.CreateAsync(new EventCreateRequest
+{
+    ChartId = chartId,
+    Name = "Members evening",
+    BookingMode = "free",
+    WhoCanBook = "guests",
+});
+var eventKey = (string)((IReadOnlyDictionary<string, object?>)created["meta"]!)["key"]!;
+
+await client.Guests.AddEventGuestsAsync(eventKey, new EventGuestsAddRequest
+{
+    Guests = [new EventGuestInput { Name = "Sarah", Email = "sarah@example.com", SeatsAllowed = 2 }],
+    Send = "email",   // SeatLayer emails each new guest their link
+});
+
+var chosen = await client.Guests.ListEventGuestsAsync(
+    eventKey, new EventGuestListRequest { Status = "chosen" });
+```
+
+Change what an event's tickets cost, or give single seats their own price. The revision you last
+read stops two writers overwriting each other.
+
+```csharp
+var pricing = await client.Events.RetrieveEventPricingAsync(eventKey);
+await client.Events.UpdateEventPricingAsync(eventKey, new EventPricingUpdateRequest
+{
+    ExpectedRevision = Convert.ToInt32(pricing["revision"]),
+    Categories =   // every category, once
+    [
+        new EventCategoryPrice { Key = "stalls", Price = 45 },
+        new EventCategoryPrice { Key = "balcony", Price = 30 },
+    ],
+});
+```
+
+`client.Events` also has group discounts (`ReplaceEventGroupDiscountsAsync`), group bookings
+(`UpdateEventGroupBookingsAsync`), and the tickets scanned at the door (`ListEventCheckInsAsync`).
+`Inventory.ListBookingChangesAsync` lists each new booking and cancellation once, and
+`Inventory.PutUpForResaleAsync` puts a booked seat back on the market.
+`Customers.CreateCustomerHandoffAsync` signs your own members in to their SeatLayer pages.
+
 ## Private and partner sales
 
 Channels reserve inventory for a partner, member group, presale, or other private allocation. A
@@ -395,19 +444,18 @@ app.MapPost("/webhooks/seatlayer", async (HttpRequest request) =>
     IReadOnlyDictionary<string, object?> seatEvent;
     try
     {
-        seatEvent = Webhook.Verify(
+        seatEvent = Webhook.VerifyTimed(
             buffer.ToArray(),
-            request.Headers["X-SeatLayer-Signature"],
+            request.Headers["X-SeatLayer-Timed-Signature"],
             Environment.GetEnvironmentVariable("SEATLAYER_WEBHOOK_SECRET")!);
     }
     catch (SeatLayerWebhookVerificationException)
     {
-        return Results.BadRequest();
+        return Results.Unauthorized();
     }
 
-    // The signed body carries "at", but nothing enforces a freshness window, so a
-    // captured delivery stays valid indefinitely. Deduplicate on occurrenceId:
-    // this is your replay protection, not an optimisation.
+    // SeatLayer sends an event again when your endpoint did not answer, so ignore
+    // an occurrenceId you have already handled.
     if (await AlreadyProcessedAsync((string)seatEvent["occurrenceId"]!))
     {
         return Results.Ok();
@@ -417,6 +465,12 @@ app.MapPost("/webhooks/seatlayer", async (HttpRequest request) =>
     return Results.Ok();
 });
 ```
+
+`Webhook.VerifyTimed` refuses a delivery signed more than five minutes ago, so a captured one cannot
+be sent to you again later. Pass a `TimeSpan` as the last argument for another limit.
+`Webhook.Verify` still checks the older `X-SeatLayer-Signature` header, which has no time in it.
+`Webhooks.SendTestAsync(webhookId)` sends a test delivery to your address and returns what it
+answered.
 
 ## Errors
 
@@ -457,7 +511,7 @@ support requests.
 ## Reliability
 
 **Retries.** Reads (`GET`/`HEAD`) retry 429, 408 and 5xx with exponential backoff and full jitter;
-`Retry-After` wins when the server sends it. 43 mutations use exact header replay:
+`Retry-After` wins when the server sends it. 49 mutations use exact header replay:
 
 - `Charts.CreateAsync`, `Charts.CopyAsync`, `Templates.InstantiateTemplateAsync`,
   `Events.CreateAsync`, `Workspaces.CreateAsync`, `PerformanceGroups.CreateAsync`
@@ -476,11 +530,14 @@ support requests.
   `Orders.RefundEventOrderAsync`, and `Orders.CancelEventOrderAsync`
 - `EventSeries.CreateEventSeriesAsync`, `EventSeries.AddEventSeriesDatesAsync`, and
   `EventSeries.UpdateEventSeriesAsync`
+- `Events.CopyAsync`, `Guests.AddEventGuestsAsync`, `Guests.ImportEventGuestsAsync`,
+  `Guests.SendEventGuestLinksAsync`, `Guests.RemindEventGuestsAsync`, and
+  `Guests.GiveEventGuestsToPartnerAsync`
 
 Other 4xx responses are never retried. A cancelled `CancellationToken` stops the loop immediately
 rather than being treated as a transient fault.
 
-**Idempotency.** Those 43 replay-backed operations carry an `Idempotency-Key`, generated when you
+**Idempotency.** Those 49 replay-backed operations carry an `Idempotency-Key`, generated when you
 do not supply one and reused across attempts. All remaining SDK mutations are single-attempt. Some
 have a server-side domain idempotency contract, but the SDK does not retry them automatically. This
 includes inventory holds and bookings, show-once credential or secret creation, unsupported
@@ -515,19 +572,24 @@ payment gateway, sales readiness and state, the booking fee, and discount codes.
 
 | Service | Methods |
 | --- | --- |
-| `Charts` | `ListAsync` `ListAllAsync` `CreateAsync` `RetrieveAsync` `UpdateAsync` `DeleteAsync` `CopyAsync` `ArchiveAsync` `UnarchiveAsync` `PublishAsync` |
+| `Charts` | `ListAsync` `ListAllAsync` `CreateAsync` `RetrieveAsync` `UpdateAsync` `DeleteAsync` `CopyAsync` `ArchiveAsync` `UnarchiveAsync` `PublishAsync` `UpdateMetadataAsync` `CopyWithOptionsAsync` `CreatePanoramaManifestJobAsync` `RetrievePanoramaManifestJobAsync` |
 | `Templates` | `InstantiateTemplateAsync` |
-| `Events` | `ListAsync` `ListAllAsync` `CreateAsync` `RetrieveAsync` `RetrieveConfigurationBindingAsync` `UpdateConfigurationBindingAsync` `UpdateAsync` `DeleteAsync` `UpdateChartAsync` `CloseAsync` `ReopenAsync` `ArchiveAsync` `RetrieveHoldTtlAsync` `UpdateHoldTtlAsync` `ListTicketReleasesAsync` `UpdateTicketReleasesAsync` `CloseTicketReleaseAsync` `RetrieveReportAsync` `RetrieveLogAsync` `RetrieveEventBuyerCheckoutAsync` `ReplaceEventBuyerCheckoutAsync` `RetrieveEventPaymentGatewayAsync` `ReplaceEventPaymentGatewayAsync` `RetrieveEventSalesReadinessAsync` `PreflightEventSalesAsync` `TransitionEventSalesAsync` `RetrieveEventBookingFeeAsync` `ReplaceEventBookingFeeAsync` `ListEventDiscountCodesAsync` `CreateEventDiscountCodeAsync` `UpdateEventDiscountCodeAsync` `EndEventDiscountCodeAsync` `DeleteEventDiscountCodeAsync` |
+| `Events` | `ListAsync` `ListAllAsync` `CreateAsync` `RetrieveAsync` `RetrieveConfigurationBindingAsync` `UpdateConfigurationBindingAsync` `UpdateAsync` `DeleteAsync` `UpdateChartAsync` `CloseAsync` `ReopenAsync` `ArchiveAsync` `RetrieveHoldTtlAsync` `UpdateHoldTtlAsync` `ListTicketReleasesAsync` `UpdateTicketReleasesAsync` `CloseTicketReleaseAsync` `RetrieveReportAsync` `RetrieveLogAsync` `RetrieveEventBuyerCheckoutAsync` `ReplaceEventBuyerCheckoutAsync` `RetrieveEventPaymentGatewayAsync` `ReplaceEventPaymentGatewayAsync` `RetrieveEventSalesReadinessAsync` `PreflightEventSalesAsync` `TransitionEventSalesAsync` `RetrieveEventBookingFeeAsync` `ReplaceEventBookingFeeAsync` `ListEventDiscountCodesAsync` `CreateEventDiscountCodeAsync` `UpdateEventDiscountCodeAsync` `EndEventDiscountCodeAsync` `DeleteEventDiscountCodeAsync` `RetrieveEventGroupBookingsAsync` `UpdateEventGroupBookingsAsync` `ListEventGroupsAsync` `SendGroupLeaderLinkAsync` `ListEventCheckInsAsync` `RetrieveEventPricingAsync` `UpdateEventPricingAsync` `ListSeatPricesAsync` `UpdateSeatPricesAsync` `DeleteSeatPricesAsync` `ListEventGroupDiscountsAsync` `ReplaceEventGroupDiscountsAsync` `UpdatePosterAsync` `DeletePosterAsync` `UnarchiveAsync` `EndAsync` `CopyAsync` |
+| `Guests` | `AddEventGuestsAsync` `ListEventGuestsAsync` `RetrieveEventGuestAsync` `UpdateEventGuestAsync` `DeleteEventGuestAsync` `RotateEventGuestLinkAsync` `ImportEventGuestsAsync` `RetrieveEventGuestSummaryAsync` `ExportEventGuestsCsvAsync` `RetrieveEventGuestGroupsAsync` `ReplaceEventGuestGroupsAsync` `CreateEventGuestPartyAsync` `UpdateEventGuestPartyAsync` `DeleteEventGuestPartyAsync` `DeleteEventGuestPartyMemberAsync` `SendEventGuestLinksAsync` `RemindEventGuestsAsync` `ReleaseEventGuestSeatsAsync` `ReplaceEventGuestSeatsAsync` `GiveEventGuestSeatsAsync` `GiveEventGuestsBestSeatsAsync` `GiveEventGuestsToPartnerAsync` `ListEventGuestHistoryAsync` `ListEventGuestSourcesAsync` `CreateEventGuestSourceAsync` `UpdateEventGuestSourceAsync` `DeleteEventGuestSourceAsync` `RetrieveEventGuestSourceSampleAsync` `RotateEventGuestSourceHookAsync` `ListGuestEventsAsync` |
 | `EventSeries` | `CreateEventSeriesAsync` `ListEventSeriesAsync` `RetrieveEventSeriesAsync` `AddEventSeriesDatesAsync` `UpdateEventSeriesAsync` |
-| `Channels` | `ListAsync` `CreateAsync` `UpdateAsync` `UpdateAssignmentsAsync` `ListAllocationAsync` `RetrieveAccessPreviewAsync` `RetrieveReportAsync` `PauseAsync` `UnpauseAsync` `ArchiveAsync` `CreateBuyerAccessSessionAsync` `ListBuyerAccessSessionsAsync` `RevokeBuyerAccessSessionAsync` |
+| `Channels` | `ListAsync` `CreateAsync` `UpdateAsync` `UpdateAssignmentsAsync` `ListAllocationAsync` `RetrieveAccessPreviewAsync` `RetrieveReportAsync` `PauseAsync` `UnpauseAsync` `ArchiveAsync` `CreateBuyerAccessSessionAsync` `ListBuyerAccessSessionsAsync` `RevokeBuyerAccessSessionAsync` `CreateAccessLinkAsync` `ListAccessLinksAsync` `RotateAccessLinkAsync` `RevokeAccessLinkAsync` |
 | `Holders` | `ListCustomersAsync` `RetrieveHolderAsync` `UpdateHolderAsync` `RevokeHolderSessionsAsync` `ListHolderSeasonsAsync` `ListHolderTicketsAsync` `RetrieveHolderTicketAsync` `CreateHolderTransferAsync` `ListHolderTransfersAsync` `CancelHolderTransferAsync` `AcceptHolderTransferAsync` `CreateHolderReturnAsync` `CreateHolderRenewalCheckoutAsync` `DeclineHolderRenewalOfferAsync` |
-| `Inventory` | `HoldAsync` `HoldBestAvailableAsync` `BookBestAvailableAsync` `ExtendHoldAsync` `RetrieveHoldAsync` `ReleaseAsync` `BookAsync` `BookLabelsAsync` `BoxOfficeBookAsync` `UnbookAsync` `BlockAsync` `UnblockAsync` `UnblockAllAsync` `RetrieveAvailabilityAsync` `UpdateAvailabilityAsync` `ListBookingsAsync` `RetrieveBookingAsync` |
+| `Customers` | `CreateCustomerHandoffAsync` `RevokeCustomerHandoffsAsync` |
+| `Inventory` | `HoldAsync` `HoldBestAvailableAsync` `BookBestAvailableAsync` `ExtendHoldAsync` `RetrieveHoldAsync` `ReleaseAsync` `BookAsync` `BookLabelsAsync` `BoxOfficeBookAsync` `UnbookAsync` `BlockAsync` `UnblockAsync` `UnblockAllAsync` `RetrieveAvailabilityAsync` `UpdateAvailabilityAsync` `ListBookingsAsync` `RetrieveBookingAsync` `BlockBestAvailableAsync` `PutUpForResaleAsync` `RemoveFromResaleAsync` `ListResaleListingsAsync` `RetrieveResaleSummaryAsync` `ListBookingChangesAsync` |
 | `Orders` | `ListOrdersAsync` `RetrieveOrderAsync` `ListOrderTicketsAsync` `ListEventOrdersAsync` `RetrieveEventOrderAsync` `ExportEventOrdersCsvAsync` `RefundEventOrderAsync` `CancelEventOrderAsync` `ResendEventOrderTicketsAsync` |
 | `Sessions` | `CreateManageSessionAsync` `RevokeManageSessionAsync` `CreateDesignerSessionAsync` `RevokeDesignerSessionAsync` |
-| `Webhooks` | `ListAsync` `CreateAsync` `UpdateAsync` `DeleteAsync` `ListDeliveriesAsync` |
-| `Workspaces` | `ListAsync` `CreateAsync` `RetrieveAsync` `UpdateAsync` |
-| `PerformanceGroups` | `ListAsync` `CreateAsync` `RetrieveAsync` `DeleteAsync` `ActivateAsync` `CloseAsync` `RetrieveLifecycleAsync` `CreateBuyerAccessSessionAsync` `ListBuyerAccessSessionsAsync` `RevokeBuyerAccessSessionAsync` `RetrieveHoldAsync` `BookHoldAsync` `RetrieveBookingAsync` |
+| `Webhooks` | `ListAsync` `CreateAsync` `UpdateAsync` `DeleteAsync` `ListDeliveriesAsync` `SendTestAsync` `RotateSecretAsync` `ReplayDeliveryAsync` |
+| `Workspaces` | `ListAsync` `CreateAsync` `RetrieveAsync` `UpdateAsync` `UpdateDefaultRegionAsync` |
+| `PerformanceGroups` | `ListAsync` `CreateAsync` `RetrieveAsync` `DeleteAsync` `ActivateAsync` `CloseAsync` `RetrieveLifecycleAsync` `CreateBuyerAccessSessionAsync` `ListBuyerAccessSessionsAsync` `RevokeBuyerAccessSessionAsync` `RetrieveHoldAsync` `BookHoldAsync` `RetrieveBookingAsync` `UpdateAsync` |
 | `Seasons` | 90 operations for catalogue and Plan lifecycle, performances and package prices, publishing and checkout tests, sales windows, buyer access and booking, holder imports, holders and Season orders, renewals and hosted renewal links, occurrence amendments, returns and reclaims, bulk refunds and jobs, reports and CSV exports, audit, outbox, and support export |
+
+The client itself has `RetrieveMeAsync`, which checks the key and reads what it belongs to, and
+`ReadyAsync`.
 
 Full reference: [SeatLayer .NET server SDK guide](https://docs.seatlayer.io/server-sdk/dotnet/)
 

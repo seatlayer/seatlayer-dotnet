@@ -2,6 +2,34 @@
 
 ## 0.11.0 (2026-12-24)
 
+- New: guest lists. `Guests` has 30 calls that put named guests on an event
+  (`Guests.AddEventGuestsAsync`), send each one a personal link (`Guests.SendEventGuestLinksAsync`),
+  give them seats (`Guests.GiveEventGuestsBestSeatsAsync`), take guests from another tool
+  (`Guests.CreateEventGuestSourceAsync`) and list what changed (`Guests.ListGuestEventsAsync`).
+- New: event prices (`Events.UpdateEventPricingAsync`), a price for single seats
+  (`Events.UpdateSeatPricesAsync`), group discounts (`Events.ReplaceEventGroupDiscountsAsync`),
+  group bookings (`Events.UpdateEventGroupBookingsAsync`) and the tickets scanned at the door
+  (`Events.ListEventCheckInsAsync`).
+- New: `Events.CopyAsync`, `Events.EndAsync` and `Events.UnarchiveAsync`;
+  `PerformanceGroups.UpdateAsync`; `Inventory.BlockBestAvailableAsync`;
+  `Inventory.ListBookingChangesAsync`, which lists each new booking and cancellation once; and
+  resale (`Inventory.PutUpForResaleAsync`).
+- New: `Customers.CreateCustomerHandoffAsync` signs your own member in to their SeatLayer pages,
+  `RetrieveMeAsync` reads what your key belongs to, and `Charts.CreatePanoramaManifestJobAsync`
+  prepares 360° photos.
+- New: `Webhooks.SendTestAsync`, `Webhooks.RotateSecretAsync` and `Webhooks.ReplayDeliveryAsync`.
+- New: `Webhook.VerifyTimed` checks the `X-SeatLayer-Timed-Signature` header and refuses a delivery
+  sent more than five minutes ago. `Webhook.Verify` works as before.
+- New options: `Events.CreateAsync` takes `SalesCloseAt`, `AutoEndAt`, `WhoCanBook`, `BookingMode`
+  and `BuyerCheckout`; best available takes `NearLabels` and `PreferAisle`; `Inventory.BookAsync`
+  takes `BlockRef`; `Inventory.BlockAsync` takes `Reason`; `Inventory.ListBookingsAsync` takes
+  `Channel`, `From` and `To`; `Channels.UpdateAsync` takes `PriceOverrides` and `SalesEndAt`;
+  `PerformanceGroups.CreateAsync` takes `InclusionMode`, `SelectionMode`, `Audience` and
+  `CheckoutMode`; `Orders.ListOrdersAsync` takes `Email` and `Number`;
+  `Sessions.CreateDesignerSessionAsync` takes `Locale`. A booking fee can depend on the price or the
+  ticket type (`Events.ReplaceEventBookingFeeAsync`), and a discount code can be limited to ticket
+  types, a number of tickets, or one use per buyer.
+- New options on `Seasons`, among them `WorkspaceId` and `SingleTicketsAt`.
 - Fixed: a mutation without a body, such as `Events.DeleteAsync`, could go out twice. `HttpClient`
   repeats a request without content on its own when a kept connection turns out to be closed. It is
   now sent once.
@@ -11,6 +39,7 @@
   asks for longer, the exception comes back at once instead of blocking your request for that long.
   The header is read the same way in every culture.
 - An idempotency key that ends in a line break is refused.
+- Docs: answer `401` (not `400`) to a webhook delivery that fails verification.
 
 ## 0.10.0 (2026-12-14)
 
