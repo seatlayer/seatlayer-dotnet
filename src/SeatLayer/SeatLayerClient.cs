@@ -404,8 +404,13 @@ public sealed class SeatLayerClient : IDisposable
     internal Task<IReadOnlyDictionary<string, object?>> MutationWithHeaderReplayAsync(
         HttpMethod method, string path, object? body = null, string? idempotencyKey = null,
         CancellationToken cancellationToken = default)
+        => MutationWithHeaderReplayAsync(method, path, body, idempotencyKey, null, cancellationToken);
+
+    internal Task<IReadOnlyDictionary<string, object?>> MutationWithHeaderReplayAsync(
+        HttpMethod method, string path, object? body, string? idempotencyKey,
+        IDictionary<string, string?>? query, CancellationToken cancellationToken)
         => SendCoreAsync(
-            method, path, null, body, idempotencyKey,
+            method, path, query, body, idempotencyKey,
             MutationRetryPolicy.HeaderReplay, cancellationToken);
 
     internal Task<IReadOnlyDictionary<string, object?>> PutAsync(

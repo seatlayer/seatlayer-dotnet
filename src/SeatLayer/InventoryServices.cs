@@ -29,6 +29,12 @@ public sealed class BestAvailableRequest
 
     /// <summary>Audit reason for channel use or a privileged override.</summary>
     public string? Reason { get; set; }
+
+    /// <summary>Picks objects close to these ones: 1 to 10 labels.</summary>
+    public IEnumerable<string>? NearLabels { get; set; }
+
+    /// <summary>Starts from the aisle.</summary>
+    public bool? PreferAisle { get; set; }
 }
 
 /// <summary>Full public hold request, including variable-capacity selections.</summary>
@@ -80,6 +86,12 @@ public sealed class BookRequest
     /// <summary>Audit reason.</summary>
     public string? Reason { get; set; }
 
+    /// <summary>
+    /// Books seats set aside with <see cref="InventoryService.BlockBestAvailableAsync"/>. Send it with
+    /// <see cref="Labels"/> and without <see cref="HoldId"/>.
+    /// </summary>
+    public string? BlockRef { get; set; }
+
     /// <summary>Optional caller key; it does not enable automatic retries.</summary>
     public string? IdempotencyKey { get; set; }
 }
@@ -99,12 +111,24 @@ public sealed class BookingListRequest
     /// <summary>Continues a previous page.</summary>
     public string? Cursor { get; set; }
 
+    /// <summary>A sales channel's id, or <c>public</c> for seats sold with no channel.</summary>
+    public string? Channel { get; set; }
+
+    /// <summary>Booked at or after this time, in epoch milliseconds.</summary>
+    public long? From { get; set; }
+
+    /// <summary>Booked before this time, in epoch milliseconds.</summary>
+    public long? To { get; set; }
+
     internal Dictionary<string, string?> ToQuery() => new()
     {
         ["q"] = Query,
         ["state"] = State,
         ["limit"] = Limit?.ToString(),
         ["cursor"] = Cursor,
+        ["channel"] = Channel,
+        ["from"] = From?.ToString(),
+        ["to"] = To?.ToString(),
     };
 }
 
@@ -254,7 +278,8 @@ public sealed class InventoryService
                 ("zoneId", request.ZoneId), ("ttlMs", request.TtlMs),
                 ("channelIds", request.ChannelIds?.ToList()),
                 ("ignoreChannelRestrictions", request.IgnoreChannelRestrictions),
-                ("reason", request.Reason)),
+                ("reason", request.Reason),
+                ("nearLabels", request.NearLabels?.ToList()), ("preferAisle", request.PreferAisle)),
             request.IdempotencyKey,
             cancellationToken);
 
@@ -284,7 +309,8 @@ public sealed class InventoryService
                 ("categoryKey", request.CategoryKey), ("zoneId", request.ZoneId),
                 ("channelIds", request.ChannelIds?.ToList()),
                 ("ignoreChannelRestrictions", request.IgnoreChannelRestrictions),
-                ("reason", request.Reason)),
+                ("reason", request.Reason),
+                ("nearLabels", request.NearLabels?.ToList()), ("preferAisle", request.PreferAisle)),
             request.IdempotencyKey,
             cancellationToken);
     }
@@ -353,7 +379,7 @@ public sealed class InventoryService
                 ("bookingRef", NormalizeBookingRef(request.BookingRef)),
                 ("channelIds", request.ChannelIds?.ToList()),
                 ("ignoreChannelRestrictions", request.IgnoreChannelRestrictions),
-                ("reason", request.Reason)),
+                ("reason", request.Reason), ("blockRef", request.BlockRef)),
             request.IdempotencyKey,
             cancellationToken);
 
@@ -393,13 +419,16 @@ public sealed class InventoryService
             null,
             cancellationToken);
 
-    /// <summary>Holds inventory back from sale (house seats, production holds).</summary>
+    /// <summary>
+    /// Holds inventory back from sale (house seats, production holds). The reason is kept in the
+    /// event's log, up to 280 characters.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> BlockAsync(
         string eventKey, IEnumerable<string> labels, CancellationToken cancellationToken = default,
-        long? releaseAt = null)
+        long? releaseAt = null, string? reason = null)
         => _client.PostAsync(
             Path(eventKey, "/block"),
-            Body.Of(("labels", labels.ToList()), ("releaseAt", releaseAt)),
+            Body.Of(("labels", labels.ToList()), ("releaseAt", releaseAt), ("reason", reason)),
             null,
             cancellationToken);
 
@@ -534,6 +563,9 @@ public sealed class DesignerSessionRequest
 
     /// <summary>Requested lifetime from 300 to 14,400 seconds.</summary>
     public int? ExpiresInSeconds { get; set; }
+
+    /// <summary>The Designer's language, for example <c>de</c>.</summary>
+    public string? Locale { get; set; }
 }
 
 /// <summary>
@@ -550,6 +582,12 @@ public sealed class SessionsService
 
     /// <summary>Capability granting the ability to block and unblock inventory.</summary>
     public const string CapabilityBlock = "event:block";
+
+    /// <summary>Capability granting changes to the event's categories.</summary>
+    public const string CapabilityCategoriesManage = "event:categories:manage";
+
+    /// <summary>Capability granting changes to how the event's tables are sold.</summary>
+    public const string CapabilityTablesManage = "event:tables:manage";
 
     /// <summary>Capability granting the ability to reverse paid bookings.</summary>
     public const string CapabilityCancel = "event:cancel";
@@ -650,7 +688,7 @@ public sealed class SessionsService
                 ("allowedOrigin", request.AllowedOrigin), ("authority", request.Authority),
                 ("canPublish", request.CanPublish), ("mode", request.Mode),
                 ("safeModeOptions", request.SafeModeOptions), ("features", request.Features),
-                ("expiresInSeconds", request.ExpiresInSeconds)),
+                ("expiresInSeconds", request.ExpiresInSeconds), ("locale", request.Locale)),
             null,
             cancellationToken);
 
@@ -687,6 +725,20 @@ public sealed class WebhooksService
     public Task<IReadOnlyDictionary<string, object?>> DeleteAsync(
         string webhookId, CancellationToken cancellationToken = default)
         => _client.DeleteAsync($"/v1/webhooks/{SeatLayerClient.Escape(webhookId)}", cancellationToken);
+
+    /// <summary>
+    /// Sends a test delivery and reads what your address answered. A webhook that waits for its first
+    /// test, or that SeatLayer paused after too many failures, turns on when the test works.
+    /// Single-attempt.
+    /// </summary>
+    /// <remarks>
+    /// This is <c>verifyWebhook</c> in the API reference. <see cref="Webhook"/> has the methods that
+    /// check a delivery's signature.
+    /// </remarks>
+    public Task<IReadOnlyDictionary<string, object?>> SendTestAsync(
+        string webhookId, CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            $"/v1/webhooks/{SeatLayerClient.Escape(webhookId)}/verify", null, null, cancellationToken);
 
     /// <summary>
     /// Replaces a webhook's signing secret. The new secret is returned once; the webhook and its

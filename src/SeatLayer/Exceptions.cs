@@ -162,7 +162,7 @@ public sealed class SeatLayerConnectionException : Exception
     }
 }
 
-/// <summary>The webhook delivery did not come from SeatLayer. Respond 400; do not process it.</summary>
+/// <summary>The webhook delivery did not come from SeatLayer. Respond 401; do not process it.</summary>
 public sealed class SeatLayerWebhookVerificationException : Exception
 {
     internal SeatLayerWebhookVerificationException(string message)

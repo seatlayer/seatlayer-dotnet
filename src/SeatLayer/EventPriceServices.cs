@@ -127,10 +127,10 @@ public sealed class EventGroupDiscountInput
     /// <summary>Tickets an order needs: 2 to 100.</summary>
     public required int MinTickets { get; set; }
 
-    /// <summary><c>Percent</c> or <c>amount</c>.</summary>
+    /// <summary><c>percent</c> or <c>amount</c>.</summary>
     public required string Kind { get; set; }
 
-    /// <summary>Percent off, from 1 to 99, for a <c>Percent</c> discount.</summary>
+    /// <summary>Percent off, from 1 to 99, for a <c>percent</c> discount.</summary>
     public int? Percent
     {
         get => _percent.Value;

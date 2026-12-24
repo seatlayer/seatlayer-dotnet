@@ -16,6 +16,15 @@ public sealed class OrderListRequest
     /// </summary>
     public string? HolderRef { get; set; }
 
+    /// <summary>Finds a buyer's orders by their email address.</summary>
+    public string? Email { get; set; }
+
+    /// <summary>
+    /// Finds the one order with this number (<c>displayRef</c>, as on the ticket), with or without its
+    /// <c>#</c> and space.
+    /// </summary>
+    public string? Number { get; set; }
+
     /// <summary>Restrict results to one order status.</summary>
     public string? Status { get; set; }
 
@@ -36,6 +45,8 @@ public sealed class OrderListRequest
         ["eventKey"] = EventKey,
         ["seasonKey"] = SeasonKey,
         ["holderRef"] = HolderRef,
+        ["email"] = Email,
+        ["number"] = Number,
         ["status"] = Status,
         ["from"] = From?.ToString(),
         ["to"] = To?.ToString(),

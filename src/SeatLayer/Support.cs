@@ -139,4 +139,12 @@ internal readonly struct Assigned<T>(T value)
             body[key] = Value is IEnumerable<string> list ? list.ToList() : Value;
         }
     }
+
+    internal void AddTo(Dictionary<string, object?> body, string key, Func<T, object?> toBody)
+    {
+        if (_isSet)
+        {
+            body[key] = toBody(Value);
+        }
+    }
 }

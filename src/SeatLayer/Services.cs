@@ -385,6 +385,27 @@ public sealed class EventCreateRequest
     public string? Mode { get; set; }
     /// <summary>Live-inventory region nearest the venue. Defaults to Western Europe.</summary>
     public string? Region { get; set; }
+    /// <summary>Stops online sales at this time, in epoch milliseconds.</summary>
+    public long? SalesCloseAt { get; set; }
+    /// <summary>Ends the event at this time, in epoch milliseconds.</summary>
+    public long? AutoEndAt { get; set; }
+    /// <summary>
+    /// <c>anyone</c>, <c>guests</c> or <c>both</c> (guests first, then everyone). The last two are for
+    /// guest lists, and need <see cref="BuyerCheckout"/> <c>seatlayer</c> or <see cref="BookingMode"/>
+    /// <c>free</c>; else <c>422 who_can_book_needs_seatlayer_checkout</c>.
+    /// </summary>
+    public string? WhoCanBook { get; set; }
+    /// <summary>
+    /// <c>paid</c> or <c>free</c>. <c>free</c> makes bookings nobody pays for, on an event that starts
+    /// in setup, with sales closed.
+    /// </summary>
+    public string? BookingMode { get; set; }
+    /// <summary>
+    /// <c>seatlayer</c> or <c>integrator</c>. <c>seatlayer</c> lets SeatLayer checkout take the
+    /// payment, on an event that starts in setup. Without it your server books the seats, and the event
+    /// is live at once.
+    /// </summary>
+    public string? BuyerCheckout { get; set; }
     /// <summary>Optional caller key for exact server replay.</summary>
     public string? IdempotencyKey { get; set; }
 }
@@ -560,7 +581,9 @@ public sealed partial class EventsService
                 ("description", request.Description), ("endsAt", request.EndsAt),
                 ("timezone", request.Timezone), ("locale", request.Locale),
                 ("posterAssetId", request.PosterAssetId), ("mode", request.Mode),
-                ("region", request.Region)),
+                ("region", request.Region), ("salesCloseAt", request.SalesCloseAt),
+                ("autoEndAt", request.AutoEndAt), ("whoCanBook", request.WhoCanBook),
+                ("bookingMode", request.BookingMode), ("buyerCheckout", request.BuyerCheckout)),
             request.IdempotencyKey,
             cancellationToken);
 
@@ -599,7 +622,21 @@ public sealed partial class EventsService
             cancellationToken);
     }
 
-    /// <summary>Updates event metadata.</summary>
+    /// <summary>
+    /// Changes an event. Give the API's own field names; only these change, and null clears one that
+    /// can be empty.
+    /// </summary>
+    /// <remarks>
+    /// The names are <c>name</c>, <c>description</c>, <c>startsAt</c>, <c>endsAt</c>, <c>doorsAt</c>,
+    /// <c>timezone</c>, <c>venue</c>, <c>currency</c>, <c>locale</c> and <c>externalRef</c>; the sale
+    /// times <c>salesOpenAt</c>, <c>salesCloseAt</c> and <c>autoEndAt</c>; <c>sectionStates</c>; the
+    /// limits <c>maxTicketsPerOrder</c>, <c>maxTicketsPerBuyer</c> and <c>membersOnly</c>; and for
+    /// guest lists <c>whoCanBook</c>, <c>seatChoice</c>, <c>guestLinks</c>, <c>parties</c>,
+    /// <c>teamSeats</c>, <c>guestDates</c> and <c>guestInstructions</c>.
+    /// <c>expectedEventRevision</c> refuses the change with <c>409 event_revision_conflict</c> when
+    /// someone else changed the event first. <c>notifyBuyers</c> true emails ticket holders about a
+    /// new time or venue.
+    /// </remarks>
     public Task<IReadOnlyDictionary<string, object?>> UpdateAsync(
         string eventKey, IDictionary<string, object?> fields, CancellationToken cancellationToken = default)
         => _client.PatchAsync($"/v1/events/{SeatLayerClient.Escape(eventKey)}", fields, cancellationToken);

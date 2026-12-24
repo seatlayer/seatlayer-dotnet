@@ -40,6 +40,21 @@ public sealed class PerformanceGroupCreateRequest
     /// <summary>Your stable reference for this run.</summary>
     public string? ExternalRef { get; set; }
 
+    /// <summary>
+    /// <c>fixed</c> (the default: the whole run) or <c>flexible_dates</c> (a buyer chooses some of the
+    /// dates).
+    /// </summary>
+    public string? InclusionMode { get; set; }
+
+    /// <summary><c>same_seat</c> on every date, or <c>per_performance</c>.</summary>
+    public string? SelectionMode { get; set; }
+
+    /// <summary><c>private</c>, <c>unlisted</c> or <c>public</c>.</summary>
+    public string? Audience { get; set; }
+
+    /// <summary><c>seatlayer</c> (SeatLayer checkout sells it) or <c>integrator</c>.</summary>
+    public string? CheckoutMode { get; set; }
+
     /// <summary>Optional caller key for the route's exact server-side response replay.</summary>
     public string? IdempotencyKey { get; set; }
 }
@@ -175,7 +190,9 @@ public sealed class PerformanceGroupsService
             "/v1/performance-groups",
             Body.Of(
                 ("name", request.Name), ("eventKeys", request.EventKeys.ToList()),
-                ("externalRef", request.ExternalRef)),
+                ("externalRef", request.ExternalRef), ("inclusionMode", request.InclusionMode),
+                ("selectionMode", request.SelectionMode), ("audience", request.Audience),
+                ("checkoutMode", request.CheckoutMode)),
             request.IdempotencyKey,
             cancellationToken);
 

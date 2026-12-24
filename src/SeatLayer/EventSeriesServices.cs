@@ -136,8 +136,30 @@ public sealed class EventSeriesUpdateRequest
     /// </summary>
     public string? Sales { get; set; }
 
+    /// <summary>
+    /// Opens sales on every upcoming date at this time, in epoch milliseconds; assign null to remove
+    /// it. Left out when unassigned. Not together with <see cref="Sales"/>.
+    /// </summary>
+    public long? SalesOpenAt
+    {
+        get => _salesOpenAt.Value;
+        set => _salesOpenAt = new(value);
+    }
+
+    /// <summary><c>on</c> or <c>off</c>: shows the series on your SeatLayer website, or keeps it off.</summary>
+    public string? Website { get; set; }
+
     /// <summary>Optional key for exact server response replay.</summary>
     public string? IdempotencyKey { get; set; }
+
+    private Assigned<long?> _salesOpenAt;
+
+    internal Dictionary<string, object?> ToBody()
+    {
+        var body = Body.Of(("name", Name), ("prices", Prices), ("sales", Sales), ("website", Website));
+        _salesOpenAt.AddTo(body, "salesOpenAt");
+        return body;
+    }
 }
 
 /// <summary>
@@ -213,7 +235,7 @@ public sealed class EventSeriesService
         => _client.MutationWithHeaderReplayAsync(
             HttpMethod.Patch,
             Path(eventKey),
-            Body.Of(("name", request.Name), ("prices", request.Prices), ("sales", request.Sales)),
+            request.ToBody(),
             request.IdempotencyKey,
             cancellationToken);
 }
