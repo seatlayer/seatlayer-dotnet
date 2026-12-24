@@ -40,6 +40,21 @@ public sealed class PerformanceGroupCreateRequest
     /// <summary>Your stable reference for this run.</summary>
     public string? ExternalRef { get; set; }
 
+    /// <summary>
+    /// <c>fixed</c> (the default: the whole run) or <c>flexible_dates</c> (a buyer chooses some of the
+    /// dates).
+    /// </summary>
+    public string? InclusionMode { get; set; }
+
+    /// <summary><c>same_seat</c> on every date, or <c>per_performance</c>.</summary>
+    public string? SelectionMode { get; set; }
+
+    /// <summary><c>private</c>, <c>unlisted</c> or <c>public</c>.</summary>
+    public string? Audience { get; set; }
+
+    /// <summary><c>seatlayer</c> (SeatLayer checkout sells it) or <c>integrator</c>.</summary>
+    public string? CheckoutMode { get; set; }
+
     /// <summary>Optional caller key for the route's exact server-side response replay.</summary>
     public string? IdempotencyKey { get; set; }
 }
@@ -94,6 +109,55 @@ public sealed class PerformanceGroupBookRequest
 }
 
 /// <summary>
+/// Changes a performance group's name and sales settings. A field left out stays as it is.
+/// </summary>
+public sealed class PerformanceGroupUpdateRequest
+{
+    private Assigned<string?> _externalRef;
+    private Assigned<string?> _checkoutMode;
+
+    /// <summary>Revision from the latest performance group read.</summary>
+    public required int ExpectedRevision { get; set; }
+
+    /// <summary>New name.</summary>
+    public string? Name { get; set; }
+
+    /// <summary>Your own reference, or null to clear it.</summary>
+    public string? ExternalRef
+    {
+        get => _externalRef.Value;
+        set => _externalRef = new(value);
+    }
+
+    /// <summary><c>same_seat</c> or <c>per_performance</c>.</summary>
+    public string? SelectionMode { get; set; }
+
+    /// <summary><c>private</c>, <c>unlisted</c> or <c>public</c>.</summary>
+    public string? Audience { get; set; }
+
+    /// <summary><c>closed</c>, <c>open</c> or <c>paused</c>.</summary>
+    public string? SalesState { get; set; }
+
+    /// <summary><c>seatlayer</c>, <c>integrator</c>, or null to clear it.</summary>
+    public string? CheckoutMode
+    {
+        get => _checkoutMode.Value;
+        set => _checkoutMode = new(value);
+    }
+
+    internal Dictionary<string, object?> ToBody()
+    {
+        // Body.Of drops nulls, but null has a meaning here.
+        var body = Body.Of(
+            ("expectedRevision", ExpectedRevision), ("name", Name),
+            ("selectionMode", SelectionMode), ("audience", Audience), ("salesState", SalesState));
+        _externalRef.AddTo(body, "externalRef");
+        _checkoutMode.AddTo(body, "checkoutMode");
+        return body;
+    }
+}
+
+/// <summary>
 /// Fixed multi-performance run lifecycle, browser access, and confirmed booking.
 /// </summary>
 /// <remarks>
@@ -126,7 +190,9 @@ public sealed class PerformanceGroupsService
             "/v1/performance-groups",
             Body.Of(
                 ("name", request.Name), ("eventKeys", request.EventKeys.ToList()),
-                ("externalRef", request.ExternalRef)),
+                ("externalRef", request.ExternalRef), ("inclusionMode", request.InclusionMode),
+                ("selectionMode", request.SelectionMode), ("audience", request.Audience),
+                ("checkoutMode", request.CheckoutMode)),
             request.IdempotencyKey,
             cancellationToken);
 
@@ -134,6 +200,15 @@ public sealed class PerformanceGroupsService
     public Task<IReadOnlyDictionary<string, object?>> RetrieveAsync(
         string performanceGroupKey, CancellationToken cancellationToken = default)
         => _client.GetAsync(Path(performanceGroupKey), null, cancellationToken);
+
+    /// <summary>
+    /// Updates a performance group's name and sales settings. The expected revision stops two
+    /// writers overwriting each other. Single-attempt.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> UpdateAsync(
+        string performanceGroupKey, PerformanceGroupUpdateRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.PatchAsync(Path(performanceGroupKey), request.ToBody(), cancellationToken);
 
     /// <summary>Deletes an unused draft run. Activated runs retain their audit identity.</summary>
     public Task<IReadOnlyDictionary<string, object?>> DeleteAsync(

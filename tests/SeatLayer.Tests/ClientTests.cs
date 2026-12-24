@@ -29,7 +29,8 @@ internal sealed class StubHandler : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var body = request.Content is null
+        // A content without a type is the empty one a single-attempt mutation carries.
+        var body = request.Content?.Headers.ContentType is null
             ? null
             : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
@@ -948,6 +949,6 @@ public class ClientTests
         var release = update.RootElement.GetProperty("releases")[0];
         Assert.Equal(12.50m, release.GetProperty("price").GetDecimal());
         Assert.Equal(19.99m, release.GetProperty("previousPrice").GetDecimal());
-        Assert.Equal("seatlayer-dotnet/0.10.0", handler.Calls[0].Headers.UserAgent.ToString());
+        Assert.Equal("seatlayer-dotnet/0.11.0", handler.Calls[0].Headers.UserAgent.ToString());
     }
 }

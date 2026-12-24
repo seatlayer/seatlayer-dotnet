@@ -25,7 +25,7 @@ public sealed class SeatLayerClientOptions
 /// <summary>Validates the Idempotency-Key charset the API enforces.</summary>
 internal static partial class IdempotencyKey
 {
-    [GeneratedRegex(@"^[A-Za-z0-9._:-]{1,128}$")]
+    [GeneratedRegex(@"\A[A-Za-z0-9._:-]{1,128}\z")]
     private static partial Regex Pattern();
 
     internal static void Validate(string key)
@@ -122,5 +122,29 @@ internal static class Body
         }
 
         return result;
+    }
+}
+
+/// <summary>An optional field that tells an assigned null from one that was left alone.</summary>
+internal readonly struct Assigned<T>(T value)
+{
+    private readonly bool _isSet = true;
+
+    internal T Value { get; } = value;
+
+    internal void AddTo(Dictionary<string, object?> body, string key)
+    {
+        if (_isSet)
+        {
+            body[key] = Value is IEnumerable<string> list ? list.ToList() : Value;
+        }
+    }
+
+    internal void AddTo(Dictionary<string, object?> body, string key, Func<T, object?> toBody)
+    {
+        if (_isSet)
+        {
+            body[key] = toBody(Value);
+        }
     }
 }

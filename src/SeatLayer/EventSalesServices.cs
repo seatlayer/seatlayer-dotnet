@@ -100,15 +100,41 @@ public sealed class EventDiscountCodeCreateRequest
 
     /// <summary>Whether the code works as soon as it is created.</summary>
     public bool? Active { get; set; }
+
+    /// <summary>Limits the code to some ticket types; null, all of them.</summary>
+    public IEnumerable<EventDiscountCodeTicketType>? TicketTypes { get; set; }
+
+    /// <summary>Tickets the order needs for the code, from 1 to 100.</summary>
+    public int? MinTickets { get; set; }
+
+    /// <summary>Whether each buyer can use the code once only.</summary>
+    public bool? OncePerCustomer { get; set; }
+}
+
+/// <summary>A ticket type a discount code works for.</summary>
+public sealed class EventDiscountCodeTicketType
+{
+    /// <summary>Category key.</summary>
+    public required string CategoryKey { get; set; }
+
+    /// <summary>Ticket type id; left out or null, the whole category.</summary>
+    public string? TierId { get; set; }
+
+    internal static List<Dictionary<string, object?>>? ToBody(
+        IEnumerable<EventDiscountCodeTicketType>? types)
+        => types?.Select(type => Body.Of(("categoryKey", type.CategoryKey), ("tierId", type.TierId)))
+            .ToList();
 }
 
 /// <summary>
 /// Changes or pauses a discount code. Assign null to <see cref="StartsAt"/>,
-/// <see cref="EndsAt"/> or <see cref="MaxUses"/> to clear that limit; leave a field unassigned
-/// to keep it.
+/// <see cref="EndsAt"/>, <see cref="MaxUses"/>, <see cref="TicketTypes"/> or
+/// <see cref="MinTickets"/> to clear that limit; leave a field unassigned to keep it.
 /// </summary>
 public sealed class EventDiscountCodeUpdateRequest
 {
+    private Assigned<IEnumerable<EventDiscountCodeTicketType>?> _ticketTypes;
+    private Assigned<int?> _minTickets;
     private long? _startsAt;
     private long? _endsAt;
     private long? _maxUses;
@@ -164,6 +190,23 @@ public sealed class EventDiscountCodeUpdateRequest
     /// <summary>Whether the code works, when supplied.</summary>
     public bool? Active { get; set; }
 
+    /// <summary>Ticket types the code works for, or null for all of them.</summary>
+    public IEnumerable<EventDiscountCodeTicketType>? TicketTypes
+    {
+        get => _ticketTypes.Value;
+        set => _ticketTypes = new(value);
+    }
+
+    /// <summary>Tickets the order needs for the code, from 1 to 100, or null to remove it.</summary>
+    public int? MinTickets
+    {
+        get => _minTickets.Value;
+        set => _minTickets = new(value);
+    }
+
+    /// <summary>Whether each buyer can use the code once only.</summary>
+    public bool? OncePerCustomer { get; set; }
+
     /// <summary><c>active</c> or <c>paused</c>, when supplied.</summary>
     public string? State { get; set; }
 
@@ -172,7 +215,7 @@ public sealed class EventDiscountCodeUpdateRequest
         // Body.Of drops nulls, but an assigned null removes a limit here.
         var body = Body.Of(
             ("code", Code), ("kind", Kind), ("percent", Percent), ("amountMinor", AmountMinor),
-            ("active", Active), ("state", State));
+            ("active", Active), ("state", State), ("oncePerCustomer", OncePerCustomer));
         if (_startsAtSet)
         {
             body["startsAt"] = _startsAt;
@@ -188,8 +231,54 @@ public sealed class EventDiscountCodeUpdateRequest
             body["maxUses"] = _maxUses;
         }
 
+        _ticketTypes.AddTo(body, "ticketTypes", EventDiscountCodeTicketType.ToBody);
+        _minTickets.AddTo(body, "minTickets");
         return body;
     }
+}
+
+/// <summary>
+/// Makes an event's booking fee depend on the price or the ticket type. Every part is optional.
+/// </summary>
+public sealed class EventBookingFeeRule
+{
+    /// <summary>Percent of the ticket's price, in basis points: 500 is 5%.</summary>
+    public int? PercentBp { get; set; }
+
+    /// <summary>Lowest fee for one ticket, in minor currency units.</summary>
+    public long? LowestMinor { get; set; }
+
+    /// <summary>Highest fee for one ticket, in minor currency units.</summary>
+    public long? HighestMinor { get; set; }
+
+    /// <summary>Ticket types with their own fee, up to 500.</summary>
+    public IEnumerable<EventBookingFeeType>? Types { get; set; }
+
+    internal Dictionary<string, object?> ToBody() => Body.Of(
+        ("percentBp", PercentBp), ("lowestMinor", LowestMinor), ("highestMinor", HighestMinor),
+        ("types", Types?.Select(type => type.ToBody()).ToList()));
+}
+
+/// <summary>
+/// One ticket type's own booking fee. A part left out is the category's, else the event's.
+/// </summary>
+public sealed class EventBookingFeeType
+{
+    /// <summary>Category key.</summary>
+    public required string CategoryKey { get; set; }
+
+    /// <summary>Ticket type id; left out or null, the whole category.</summary>
+    public string? TierId { get; set; }
+
+    /// <summary>Fixed part of the fee, in minor currency units.</summary>
+    public long? FixedMinor { get; set; }
+
+    /// <summary>Percent of the ticket's price, in basis points.</summary>
+    public int? PercentBp { get; set; }
+
+    internal Dictionary<string, object?> ToBody() => Body.Of(
+        ("categoryKey", CategoryKey), ("tierId", TierId), ("fixedMinor", FixedMinor),
+        ("percentBp", PercentBp));
 }
 
 // Event sales setup: who takes payment, the payment gateway, sales readiness and state, the
@@ -279,13 +368,35 @@ public sealed partial class EventsService
             $"/v1/events/{SeatLayerClient.Escape(eventKey)}/booking-fee", null, cancellationToken);
 
     /// <summary>
-    /// Sets an event's booking fee in minor currency units, or clears it with null. Single-attempt.
+    /// Sets an event's booking fee in minor currency units, or clears it with null. A saved rule stays
+    /// while the number does not change. Single-attempt.
     /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> ReplaceEventBookingFeeAsync(
         string eventKey, long? bookingFeeMinor, CancellationToken cancellationToken = default)
     {
         // Body.Of drops nulls, but null is the clear instruction here.
         var body = new Dictionary<string, object?> { ["bookingFeeMinor"] = bookingFeeMinor };
+        return _client.PutAsync(
+            $"/v1/events/{SeatLayerClient.Escape(eventKey)}/booking-fee", body, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sets a booking fee that depends on the price or the ticket type. Single-attempt.
+    /// </summary>
+    /// <param name="eventKey">The event's key.</param>
+    /// <param name="bookingFeeMinor">The fixed part of the fee, in minor currency units.</param>
+    /// <param name="rule">The rule, or null to go back to the fixed part alone.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    public Task<IReadOnlyDictionary<string, object?>> ReplaceEventBookingFeeAsync(
+        string eventKey, long? bookingFeeMinor, EventBookingFeeRule? rule,
+        CancellationToken cancellationToken = default)
+    {
+        // Body.Of drops nulls, but null is a clear instruction here.
+        var body = new Dictionary<string, object?>
+        {
+            ["bookingFeeMinor"] = bookingFeeMinor,
+            ["bookingFeeRule"] = rule?.ToBody(),
+        };
         return _client.PutAsync(
             $"/v1/events/{SeatLayerClient.Escape(eventKey)}/booking-fee", body, cancellationToken);
     }
@@ -310,7 +421,10 @@ public sealed partial class EventsService
                 ("startsAt", request.StartsAt),
                 ("endsAt", request.EndsAt),
                 ("maxUses", request.MaxUses),
-                ("active", request.Active)),
+                ("active", request.Active),
+                ("ticketTypes", EventDiscountCodeTicketType.ToBody(request.TicketTypes)),
+                ("minTickets", request.MinTickets),
+                ("oncePerCustomer", request.OncePerCustomer)),
             null,
             cancellationToken);
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -44,6 +45,14 @@ public sealed class SeatLayerClient : IDisposable
     /// <summary>The public API.</summary>
     public const string DefaultBaseUrl = "https://api.seatlayer.io";
 
+    /// <summary>
+    /// The longest Retry-After the client waits through on its own, in seconds. A rate-limit
+    /// window rolls over within a minute. A longer wait goes back to the caller as the
+    /// exception, which carries the number, instead of blocking a request handler for it.
+    /// </summary>
+    private const double MaxRateLimitWait = 60;
+    private const double MaxUnavailableWait = 10;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly string _secretKey;
@@ -84,7 +93,16 @@ public sealed class SeatLayerClient : IDisposable
         _baseUrl = options.BaseUrl.TrimEnd('/');
         _maxRetries = options.MaxRetries;
         _ownsHttpClient = options.HttpClient is null;
-        _http = options.HttpClient ?? new HttpClient { Timeout = options.Timeout };
+        _http = options.HttpClient ?? new HttpClient(new SocketsHttpHandler
+        {
+            // Long lists travel compressed.
+            AutomaticDecompression = DecompressionMethods.All,
+            // A client that lives as long as the process must still notice a DNS change.
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        })
+        {
+            Timeout = options.Timeout,
+        };
 
         Mode = secretKey.StartsWith("sk_test_", StringComparison.Ordinal) ? "test"
             : secretKey.StartsWith("sk_live_", StringComparison.Ordinal) ? "live"
@@ -92,8 +110,10 @@ public sealed class SeatLayerClient : IDisposable
 
         Charts = new ChartsService(this);
         Channels = new ChannelsService(this);
+        Customers = new CustomersService(this);
         Events = new EventsService(this);
         EventSeries = new EventSeriesService(this);
+        Guests = new GuestsService(this);
         Holders = new HoldersService(this);
         Inventory = new InventoryService(this);
         Orders = new OrdersService(this);
@@ -114,11 +134,17 @@ public sealed class SeatLayerClient : IDisposable
     /// <summary>Private allocations, reporting, and origin-bound buyer access.</summary>
     public ChannelsService Channels { get; }
 
+    /// <summary>Sign-in links that take your own members to your ticket site.</summary>
+    public CustomersService Customers { get; }
+
     /// <summary>Event lifecycle, metadata, reports, checkout choice, sales state, booking fee and discount codes.</summary>
     public EventsService Events { get; }
 
     /// <summary>Event series: many dated events made from one floor plan and a schedule.</summary>
     public EventSeriesService EventSeries { get; }
+
+    /// <summary>Guest lists: the people invited to an event and how they choose their seats.</summary>
+    public GuestsService Guests { get; }
 
     /// <summary>Season holders, their tickets and ticket transfers, and the customer list.</summary>
     public HoldersService Holders { get; }
@@ -159,6 +185,13 @@ public sealed class SeatLayerClient : IDisposable
             "/health/ready",
             deep ? new Dictionary<string, string?> { ["deep"] = "1" } : null,
             cancellationToken: cancellationToken);
+
+    /// <summary>
+    /// Checks the secret key and reads the organization, mode and scopes it belongs to.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> RetrieveMeAsync(
+        CancellationToken cancellationToken = default)
+        => GetAsync("/v1/me", null, cancellationToken);
 
     /// <summary>
     /// Escape hatch for surface this SDK does not wrap yet. Reads retain retries;
@@ -276,6 +309,12 @@ public sealed class SeatLayerClient : IDisposable
             {
                 request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
             }
+            else if (!retryAllowed)
+            {
+                // HttpClient sends a request without content again on its own when a kept
+                // connection turns out to be closed. One with content goes out once.
+                request.Content = new ByteArrayContent(Array.Empty<byte>());
+            }
 
             HttpResponseMessage response;
             try
@@ -294,7 +333,7 @@ public sealed class SeatLayerClient : IDisposable
 
                 if (retryAllowed && attempt < _maxRetries - 1)
                 {
-                    await DelayAsync(Backoff(attempt, null), cancellationToken).ConfigureAwait(false);
+                    await DelayAsync(Jitter(attempt), cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
@@ -319,14 +358,14 @@ public sealed class SeatLayerClient : IDisposable
                 var retryAfter = ParseRetryAfter(response, errorBody);
                 var status = (int)response.StatusCode;
 
-                if (retryAllowed && IsRetryable(status) && attempt < _maxRetries - 1)
+                if (retryAllowed && IsRetryable(status) && attempt < _maxRetries - 1
+                    && RetryDelay(status, attempt, retryAfter) is { } wait)
                 {
-                    var wait = status == 429 ? TimeSpan.FromSeconds(retryAfter) : Backoff(attempt, null);
                     await DelayAsync(wait, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
 
-                throw SeatLayerException.FromResponse(status, errorBody, requestId, retryAfter);
+                throw SeatLayerException.FromResponse(status, errorBody, requestId, retryAfter ?? 1.0);
             }
         }
 
@@ -365,8 +404,13 @@ public sealed class SeatLayerClient : IDisposable
     internal Task<IReadOnlyDictionary<string, object?>> MutationWithHeaderReplayAsync(
         HttpMethod method, string path, object? body = null, string? idempotencyKey = null,
         CancellationToken cancellationToken = default)
+        => MutationWithHeaderReplayAsync(method, path, body, idempotencyKey, null, cancellationToken);
+
+    internal Task<IReadOnlyDictionary<string, object?>> MutationWithHeaderReplayAsync(
+        HttpMethod method, string path, object? body, string? idempotencyKey,
+        IDictionary<string, string?>? query, CancellationToken cancellationToken)
         => SendCoreAsync(
-            method, path, null, body, idempotencyKey,
+            method, path, query, body, idempotencyKey,
             MutationRetryPolicy.HeaderReplay, cancellationToken);
 
     internal Task<IReadOnlyDictionary<string, object?>> PutAsync(
@@ -414,25 +458,34 @@ public sealed class SeatLayerClient : IDisposable
     /// Exponential with full jitter, so a fleet of workers limited at the same moment does
     /// not retry in lockstep and re-limit itself.
     /// </summary>
-    private static TimeSpan Backoff(int attempt, double? retryAfterSeconds)
+    private static TimeSpan Jitter(int attempt)
+        => TimeSpan.FromSeconds(Random.Shared.NextDouble() * Math.Min(8.0, 0.25 * Math.Pow(2, attempt)));
+
+    /// <summary>
+    /// How long to wait before the next attempt, or null when the server asked for more than
+    /// the client waits: an earlier attempt could not succeed.
+    /// </summary>
+    private static TimeSpan? RetryDelay(int status, int attempt, double? retryAfter)
     {
-        if (retryAfterSeconds is { } seconds)
+        if (retryAfter is not { } seconds)
         {
-            return TimeSpan.FromSeconds(seconds);
+            return status == 429 ? TimeSpan.FromSeconds(1) : Jitter(attempt);
         }
 
-        var ceiling = Math.Min(8.0, 0.25 * Math.Pow(2, attempt));
-        return TimeSpan.FromSeconds(Random.Shared.NextDouble() * ceiling);
+        var longest = status == 429 ? MaxRateLimitWait : MaxUnavailableWait;
+        return seconds <= longest ? TimeSpan.FromSeconds(seconds) : null;
     }
 
     private static Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
         => delay <= TimeSpan.Zero ? Task.CompletedTask : Task.Delay(delay, cancellationToken);
 
-    private static double ParseRetryAfter(
+    /// <summary>Seconds the server asked for, or null when it did not say.</summary>
+    private static double? ParseRetryAfter(
         HttpResponseMessage response, IReadOnlyDictionary<string, object?> body)
     {
         if (response.Headers.TryGetValues("Retry-After", out var values)
-            && double.TryParse(values.FirstOrDefault(), out var seconds)
+            && double.TryParse(
+                values.FirstOrDefault(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
             && seconds >= 0)
         {
             return seconds;
@@ -440,18 +493,18 @@ public sealed class SeatLayerClient : IDisposable
 
         // Fall back to the JSON field for routes that predate the headers. Match both
         // long and double: an integral value decodes as long, so testing only for double
-        // would silently fall through to the 1-second default.
+        // would silently miss it.
         if (body.TryGetValue("retryAfterSeconds", out var value))
         {
             return value switch
             {
-                long whole => whole,
-                double fraction => fraction,
-                _ => 1.0,
+                long whole when whole >= 0 => whole,
+                double fraction when fraction >= 0 => fraction,
+                _ => null,
             };
         }
 
-        return 1.0;
+        return null;
     }
 
     /// <summary>Disposes the internally created HttpClient, if this client owns one.</summary>

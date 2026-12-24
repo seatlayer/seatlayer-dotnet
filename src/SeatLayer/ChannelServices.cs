@@ -39,6 +39,59 @@ public sealed class UpdateChannelRequest
 
     /// <summary>Audit reason for the change.</summary>
     public string? Reason { get; set; }
+
+    /// <summary>
+    /// Replaces the channel's own prices, up to 500: an empty list removes them all. It needs
+    /// <see cref="ExpectedPricingVersion"/>. Left out when null.
+    /// </summary>
+    public IEnumerable<ChannelPriceOverride>? PriceOverrides { get; set; }
+
+    /// <summary>The <c>pricingVersion</c> you last read.</summary>
+    public int? ExpectedPricingVersion { get; set; }
+
+    /// <summary>
+    /// Closes the channel at this time, in epoch milliseconds; assign null to remove it. Left out when
+    /// unassigned.
+    /// </summary>
+    public long? SalesEndAt
+    {
+        get => _salesEndAt.Value;
+        set => _salesEndAt = new(value);
+    }
+
+    private Assigned<long?> _salesEndAt;
+
+    internal Dictionary<string, object?> ToBody()
+    {
+        var body = Body.Of(
+            ("name", Name), ("accessIntent", AccessIntent),
+            ("acknowledgeLiveAccess", AcknowledgeLiveAccess), ("reason", Reason),
+            ("priceOverrides", PriceOverrides?.Select(price => price.ToBody()).ToList()),
+            ("expectedPricingVersion", ExpectedPricingVersion));
+        _salesEndAt.AddTo(body, "salesEndAt");
+        return body;
+    }
+}
+
+/// <summary>A sales channel's own price for one ticket type.</summary>
+public sealed class ChannelPriceOverride
+{
+    /// <summary>Category key.</summary>
+    public required string CategoryKey { get; set; }
+
+    /// <summary>Ticket type id, or null for a category without ticket types.</summary>
+    public string? TierId { get; set; }
+
+    /// <summary>The price, in the currency's main unit.</summary>
+    public required decimal Price { get; set; }
+
+    // The API requires tierId, null included.
+    internal Dictionary<string, object?> ToBody() => new()
+    {
+        ["categoryKey"] = CategoryKey,
+        ["tierId"] = TierId,
+        ["price"] = Price,
+    };
 }
 
 /// <summary>Security boundaries for an origin-bound buyer access token.</summary>
@@ -136,9 +189,7 @@ public sealed class ChannelsService
         CancellationToken cancellationToken = default)
         => _client.PatchAsync(
             Path(eventKey, $"/{SeatLayerClient.Escape(channelId)}"),
-            Body.Of(
-                ("name", request.Name), ("accessIntent", request.AccessIntent),
-                ("acknowledgeLiveAccess", request.AcknowledgeLiveAccess), ("reason", request.Reason)),
+            request.ToBody(),
             cancellationToken);
 
     /// <summary>Assigns objects to a channel, or to public inventory when the target is null.</summary>

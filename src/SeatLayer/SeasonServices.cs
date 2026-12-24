@@ -10,6 +10,13 @@ public class SeasonSelectionRequest
 
     /// <summary>Activated Performance Groups whose immutable members should be included.</summary>
     public IEnumerable<string>? SourcePerformanceGroupKeys { get; set; }
+
+    /// <summary>
+    /// The workspace to check in (<see cref="SeasonsService.ValidateSeasonAsync"/>) or to make the Season
+    /// in (<see cref="SeasonsService.CreateSeasonAsync"/>). Left out when null: the dates' own. A package
+    /// is made in its Season's workspace.
+    /// </summary>
+    public string? WorkspaceId { get; set; }
 }
 
 /// <summary>Filters and cursor paging for Seasons.</summary>
@@ -96,6 +103,16 @@ public sealed class SeasonUpdateRequest
     public bool? SingleTickets { get; set; }
 
     /// <summary>
+    /// Turns <see cref="SingleTickets"/> on by itself at this time: ISO 8601 with an offset. Assign null
+    /// to cancel it. Left out when unassigned.
+    /// </summary>
+    public string? SingleTicketsAt
+    {
+        get => _singleTicketsAt.Value;
+        set => _singleTicketsAt = new(value);
+    }
+
+    /// <summary>
     /// <c>block</c> turns season seats on for this Season; <c>per_hold</c> turns them off again,
     /// refused with <c>409 season_block_exists</c> once seats are set aside. It does not change the
     /// Season's <c>revision</c>. Refused with <c>409 season_block_packages</c> (more than one
@@ -137,6 +154,7 @@ public sealed class SeasonUpdateRequest
     /// <summary>Optional key for exact server response replay.</summary>
     public string? IdempotencyKey { get; set; }
 
+    private Assigned<string?> _singleTicketsAt;
     private int? _transferCutoffHours;
     private int? _returnCutoffHours;
     private bool _transferCutoffHoursSet;
@@ -163,6 +181,7 @@ public sealed class SeasonUpdateRequest
             body["returnCutoffHours"] = _returnCutoffHours;
         }
 
+        _singleTicketsAt.AddTo(body, "singleTicketsAt");
         return body;
     }
 }
@@ -207,6 +226,18 @@ public sealed class SeasonBuyerAccessSessionRequest
 
     /// <summary>Your buyer reference.</summary>
     public string? BuyerRef { get; set; }
+
+    /// <summary>Picks the package when more than one is published.</summary>
+    public string? PlanActivationId { get; set; }
+
+    /// <summary><c>sale</c> (the default), or <c>rehearsal</c> to try the sale before it opens.</summary>
+    public string? Purpose { get; set; }
+
+    /// <summary>The buyer's email address, to prefill SeatLayer checkout.</summary>
+    public string? BuyerEmail { get; set; }
+
+    /// <summary>The buyer's name, to prefill SeatLayer checkout.</summary>
+    public string? BuyerName { get; set; }
 }
 
 /// <summary>Stable identifiers confirming external payment for a Season hold.</summary>
@@ -448,6 +479,19 @@ public sealed class SeasonAmendmentCreateRequest
     /// <summary>Kept on the refund job.</summary>
     public string? Reason { get; set; }
 
+    /// <summary>Names the package when more than one is published.</summary>
+    public string? PlanActivationId { get; set; }
+
+    /// <summary>Event keys the amendment applies to.</summary>
+    public IEnumerable<string>? EventKeys { get; set; }
+
+    /// <summary>
+    /// Emails everyone with a ticket for the date about a <c>cancel</c>, a <c>postpone</c> or a new time.
+    /// Off by default, except for the new time of a date whose <c>postpone</c> was emailed; false turns
+    /// that off too.
+    /// </summary>
+    public bool? NotifyCustomers { get; set; }
+
     /// <summary>Optional key for exact server response replay.</summary>
     public string? IdempotencyKey { get; set; }
 }
@@ -473,6 +517,12 @@ public sealed class SeasonHolderImportFromSeasonRequest
 
     /// <summary>When true, validates without committing.</summary>
     public bool? DryRun { get; set; }
+
+    /// <summary>
+    /// Which new package each old one renews into, by plan activation id, when the Season sells more
+    /// than one.
+    /// </summary>
+    public IDictionary<string, string>? PackageMap { get; set; }
 
     /// <summary>Optional key for exact server response replay.</summary>
     public string? IdempotencyKey { get; set; }
@@ -510,6 +560,12 @@ public sealed class SeasonPerformanceCreateRequest
 
     /// <summary>Packages that should include the new performances.</summary>
     public IEnumerable<string>? AttachToPlanKeys { get; set; }
+
+    /// <summary>
+    /// With <see cref="AttachToPlanKeys"/> on a published Season: emails each holder who gets a ticket
+    /// for the new dates. Off by default.
+    /// </summary>
+    public bool? NotifyCustomers { get; set; }
 
     /// <summary>Optional key for exact server response replay.</summary>
     public string? IdempotencyKey { get; set; }
@@ -836,7 +892,15 @@ public sealed class SeasonsService
     /// <summary>Runs a read-only compatibility preflight without creating a Season.</summary>
     public Task<IReadOnlyDictionary<string, object?>> ValidateSeasonAsync(
         SeasonSelectionRequest request, CancellationToken cancellationToken = default)
-        => _client.PostAsync("/v1/seasons/validate", Selection(request), null, cancellationToken);
+    {
+        var body = Selection(request);
+        if (request.WorkspaceId is not null)
+        {
+            body["workspaceId"] = request.WorkspaceId;
+        }
+
+        return _client.PostAsync("/v1/seasons/validate", body, null, cancellationToken);
+    }
 
     /// <summary>Creates a draft Season with exact header-replay idempotency.</summary>
     public Task<IReadOnlyDictionary<string, object?>> CreateSeasonAsync(
@@ -857,6 +921,11 @@ public sealed class SeasonsService
         if (request.InventoryMode is not null)
         {
             body["inventoryMode"] = request.InventoryMode;
+        }
+
+        if (request.WorkspaceId is not null)
+        {
+            body["workspaceId"] = request.WorkspaceId;
         }
 
         return _client.PostHeaderReplayAsync(
@@ -998,7 +1067,11 @@ public sealed class SeasonsService
                 ("includePublic", request.IncludePublic),
                 ("expiresInSeconds", request.ExpiresInSeconds),
                 ("maxQuantity", request.MaxQuantity),
-                ("buyerRef", request.BuyerRef)),
+                ("buyerRef", request.BuyerRef),
+                ("planActivationId", request.PlanActivationId),
+                ("purpose", request.Purpose),
+                ("buyerEmail", request.BuyerEmail),
+                ("buyerName", request.BuyerName)),
             null,
             cancellationToken);
 
@@ -1192,10 +1265,16 @@ public sealed class SeasonsService
             null,
             cancellationToken);
 
-    /// <summary>Lists ordered Season occurrences.</summary>
+    /// <summary>
+    /// Lists a package's dates in order. Name its <c>planActivationId</c> when the Season has more than
+    /// one published package.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> ListSeasonOccurrencesAsync(
-        string seasonKey, CancellationToken cancellationToken = default)
-        => _client.GetAsync(Path(seasonKey, "/occurrences"), null, cancellationToken);
+        string seasonKey, CancellationToken cancellationToken = default, string? planActivationId = null)
+        => _client.GetAsync(
+            Path(seasonKey, "/occurrences"),
+            new Dictionary<string, string?> { ["planActivationId"] = planActivationId },
+            cancellationToken);
 
     /// <summary>
     /// Creates an audited occurrence amendment with exact header replay. A <c>cancel</c> also
@@ -1218,7 +1297,10 @@ public sealed class SeasonsService
                 ("startsAt", request.StartsAt),
                 ("name", request.Name),
                 ("refund", request.Refund),
-                ("reason", request.Reason)),
+                ("reason", request.Reason),
+                ("planActivationId", request.PlanActivationId),
+                ("eventKeys", request.EventKeys?.ToList()),
+                ("notifyCustomers", request.NotifyCustomers)),
             request.IdempotencyKey,
             cancellationToken);
 
@@ -1258,10 +1340,17 @@ public sealed class SeasonsService
             },
             cancellationToken);
 
-    /// <summary>Lists Season webhook outbox occurrences.</summary>
+    /// <summary>
+    /// Lists a Season's newest 100 webhook events. With <c>state</c> <c>undelivered</c> it lists every
+    /// event not delivered yet, 50 a page; <c>cursor</c> is the <c>nextCursor</c> of the page before.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> ListSeasonOutboxAsync(
-        string seasonKey, CancellationToken cancellationToken = default)
-        => _client.GetAsync(Path(seasonKey, "/outbox"), null, cancellationToken);
+        string seasonKey, CancellationToken cancellationToken = default,
+        string? state = null, string? cursor = null)
+        => _client.GetAsync(
+            Path(seasonKey, "/outbox"),
+            new Dictionary<string, string?> { ["state"] = state, ["cursor"] = cursor },
+            cancellationToken);
 
     /// <summary>Replays one Season webhook outbox occurrence.</summary>
     public Task<IReadOnlyDictionary<string, object?>> ReplaySeasonOutboxAsync(
@@ -1298,7 +1387,8 @@ public sealed class SeasonsService
             Body.Of(
                 ("sourceSeasonId", request.SourceSeasonId),
                 ("successorPlanActivationId", request.SuccessorPlanActivationId),
-                ("dryRun", request.DryRun)),
+                ("dryRun", request.DryRun),
+                ("packageMap", request.PackageMap)),
             request.IdempotencyKey,
             cancellationToken);
 
@@ -1323,7 +1413,8 @@ public sealed class SeasonsService
                 ("venue", request.Venue),
                 ("durationMinutes", request.DurationMinutes),
                 ("region", request.Region),
-                ("attachToPlanKeys", request.AttachToPlanKeys?.ToList())),
+                ("attachToPlanKeys", request.AttachToPlanKeys?.ToList()),
+                ("notifyCustomers", request.NotifyCustomers)),
             request.IdempotencyKey,
             cancellationToken);
 
@@ -1423,22 +1514,24 @@ public sealed class SeasonsService
 
     /// <summary>
     /// Adds a performance to a published package and extends its allocations, with header replay.
+    /// <c>notifyCustomers</c> emails each holder who gets a ticket for it; off by default.
     /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> AttachSeasonPlanPerformanceAsync(
         string seasonKey, string planKey, string eventKey, string? idempotencyKey = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool? notifyCustomers = null)
         => _client.PostHeaderReplayAsync(
             Path(seasonKey, $"/plans/{SeatLayerClient.Escape(planKey)}/performances"),
-            Body.Of(("eventKey", eventKey)),
+            Body.Of(("eventKey", eventKey), ("notifyCustomers", notifyCustomers)),
             idempotencyKey,
             cancellationToken);
 
     /// <summary>
     /// Removes a performance from a published package and releases its allocations, with header replay.
+    /// <c>notifyCustomers</c> emails each holder whose ticket for it stops working; off by default.
     /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> DeleteSeasonPlanPerformanceAsync(
         string seasonKey, string planKey, string eventKey, string? idempotencyKey = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool? notifyCustomers = null)
         => _client.MutationWithHeaderReplayAsync(
             HttpMethod.Delete,
             Path(
@@ -1446,6 +1539,10 @@ public sealed class SeasonsService
                 $"/plans/{SeatLayerClient.Escape(planKey)}/performances/{SeatLayerClient.Escape(eventKey)}"),
             null,
             idempotencyKey,
+            new Dictionary<string, string?>
+            {
+                ["notifyCustomers"] = notifyCustomers is null ? null : notifyCustomers.Value ? "true" : "false",
+            },
             cancellationToken);
 
     /// <summary>
