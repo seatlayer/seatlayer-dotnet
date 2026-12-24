@@ -110,8 +110,10 @@ public sealed class SeatLayerClient : IDisposable
 
         Charts = new ChartsService(this);
         Channels = new ChannelsService(this);
+        Customers = new CustomersService(this);
         Events = new EventsService(this);
         EventSeries = new EventSeriesService(this);
+        Guests = new GuestsService(this);
         Holders = new HoldersService(this);
         Inventory = new InventoryService(this);
         Orders = new OrdersService(this);
@@ -132,11 +134,17 @@ public sealed class SeatLayerClient : IDisposable
     /// <summary>Private allocations, reporting, and origin-bound buyer access.</summary>
     public ChannelsService Channels { get; }
 
+    /// <summary>Sign-in links that take your own members to your ticket site.</summary>
+    public CustomersService Customers { get; }
+
     /// <summary>Event lifecycle, metadata, reports, checkout choice, sales state, booking fee and discount codes.</summary>
     public EventsService Events { get; }
 
     /// <summary>Event series: many dated events made from one floor plan and a schedule.</summary>
     public EventSeriesService EventSeries { get; }
+
+    /// <summary>Guest lists: the people invited to an event and how they choose their seats.</summary>
+    public GuestsService Guests { get; }
 
     /// <summary>Season holders, their tickets and ticket transfers, and the customer list.</summary>
     public HoldersService Holders { get; }
@@ -177,6 +185,13 @@ public sealed class SeatLayerClient : IDisposable
             "/health/ready",
             deep ? new Dictionary<string, string?> { ["deep"] = "1" } : null,
             cancellationToken: cancellationToken);
+
+    /// <summary>
+    /// Checks the secret key and reads the organization, mode and scopes it belongs to.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> RetrieveMeAsync(
+        CancellationToken cancellationToken = default)
+        => GetAsync("/v1/me", null, cancellationToken);
 
     /// <summary>
     /// Escape hatch for surface this SDK does not wrap yet. Reads retain retries;

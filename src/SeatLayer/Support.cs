@@ -124,3 +124,19 @@ internal static class Body
         return result;
     }
 }
+
+/// <summary>An optional field that tells an assigned null from one that was left alone.</summary>
+internal readonly struct Assigned<T>(T value)
+{
+    private readonly bool _isSet = true;
+
+    internal T Value { get; } = value;
+
+    internal void AddTo(Dictionary<string, object?> body, string key)
+    {
+        if (_isSet)
+        {
+            body[key] = Value is IEnumerable<string> list ? list.ToList() : Value;
+        }
+    }
+}

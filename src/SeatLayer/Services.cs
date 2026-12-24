@@ -95,6 +95,22 @@ public sealed class TemplateInstantiateRequest
     public string? IdempotencyKey { get; set; }
 }
 
+/// <summary>Adds seat-view panoramas to a chart draft from a manifest.</summary>
+public sealed class PanoramaManifestJobCreateRequest
+{
+    /// <summary>The manifest itself, up to 2 MiB.</summary>
+    public required string Text { get; set; }
+
+    /// <summary><c>csv</c> or <c>json</c>.</summary>
+    public required string Format { get; set; }
+
+    /// <summary><c>updatedAt</c> of the chart draft the manifest was made for.</summary>
+    public required long ExpectedUpdatedAt { get; set; }
+
+    internal Dictionary<string, object?> ToBody()
+        => Body.Of(("text", Text), ("format", Format), ("expectedUpdatedAt", ExpectedUpdatedAt));
+}
+
 /// <summary>
 /// Seat-map definitions that events are created from.
 /// </summary>
@@ -238,6 +254,28 @@ public sealed class ChartsService
         string chartId, CancellationToken cancellationToken = default)
         => _client.PostAsync(
             $"/v1/charts/{SeatLayerClient.Escape(chartId)}/publish", null, null, cancellationToken);
+
+    /// <summary>
+    /// Starts a job that adds seat-view panoramas to a chart draft from a CSV or JSON manifest.
+    /// Sending the same manifest again for the same draft answers the job that is already there.
+    /// Single-attempt.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> CreatePanoramaManifestJobAsync(
+        string chartId, PanoramaManifestJobCreateRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            $"/v1/charts/{SeatLayerClient.Escape(chartId)}/panorama-manifests",
+            request.ToBody(),
+            null,
+            cancellationToken);
+
+    /// <summary>Reads a panorama manifest job's state and rows.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> RetrievePanoramaManifestJobAsync(
+        string chartId, string jobId, CancellationToken cancellationToken = default)
+        => _client.GetAsync(
+            $"/v1/charts/{SeatLayerClient.Escape(chartId)}/panorama-manifests/{SeatLayerClient.Escape(jobId)}",
+            null,
+            cancellationToken);
 }
 
 /// <summary>Published catalog templates that can be materialized as workspace chart drafts.</summary>
@@ -405,6 +443,46 @@ public sealed class EventConfigurationBindingUpdateRequest
 
     /// <summary>Published version to attach, or null to explicitly detach.</summary>
     public EventConfigurationReference? Configuration { get; set; }
+}
+
+/// <summary>What to change on a copy of an event. Everything left out comes from the event.</summary>
+public sealed class EventCopyRequest
+{
+    private Assigned<long?> _startsAt;
+
+    /// <summary>The copy's name.</summary>
+    public string? Name { get; set; }
+
+    /// <summary>The copy's event key.</summary>
+    public string? Slug { get; set; }
+
+    /// <summary>The copy's start in epoch milliseconds, or null for none.</summary>
+    public long? StartsAt
+    {
+        get => _startsAt.Value;
+        set => _startsAt = new(value);
+    }
+
+    /// <summary>Whether to carry the seats you blocked. Defaults to true.</summary>
+    public bool? CopyBlocks { get; set; }
+
+    /// <summary>
+    /// Whether to carry channels and their seats, never their access links. Defaults to false.
+    /// </summary>
+    public bool? CopyChannels { get; set; }
+
+    /// <summary>Optional key for exact server response replay.</summary>
+    public string? IdempotencyKey { get; set; }
+
+    internal Dictionary<string, object?> ToBody()
+    {
+        // Body.Of drops nulls, but null has a meaning here.
+        var body = Body.Of(
+            ("name", Name), ("slug", Slug), ("copyBlocks", CopyBlocks),
+            ("copyChannels", CopyChannels));
+        _startsAt.AddTo(body, "startsAt");
+        return body;
+    }
 }
 
 /// <summary>
@@ -584,6 +662,39 @@ public sealed partial class EventsService
         string eventKey, CancellationToken cancellationToken = default)
         => _client.PostAsync(
             $"/v1/events/{SeatLayerClient.Escape(eventKey)}/archive", null, null, cancellationToken);
+
+    /// <summary>
+    /// Restores an archived event. Buyer sales stay paused until you open them again.
+    /// Single-attempt.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> UnarchiveAsync(
+        string eventKey, CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            $"/v1/events/{SeatLayerClient.Escape(eventKey)}/unarchive",
+            null,
+            null,
+            cancellationToken);
+
+    /// <summary>
+    /// Ends an event: no more sales anywhere, the box office included. Single-attempt.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> EndAsync(
+        string eventKey, CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            $"/v1/events/{SeatLayerClient.Escape(eventKey)}/end", null, null, cancellationToken);
+
+    /// <summary>
+    /// Copies an event and its settings, and optionally its blocked seats and channels. Retried
+    /// safely with one Idempotency-Key.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> CopyAsync(
+        string eventKey, EventCopyRequest? request = null,
+        CancellationToken cancellationToken = default)
+        => _client.PostHeaderReplayAsync(
+            $"/v1/events/{SeatLayerClient.Escape(eventKey)}/duplicate",
+            request?.ToBody(),
+            request?.IdempotencyKey,
+            cancellationToken);
 
     /// <summary>Reads the checkout window buyers get for this event.</summary>
     public Task<IReadOnlyDictionary<string, object?>> RetrieveHoldTtlAsync(

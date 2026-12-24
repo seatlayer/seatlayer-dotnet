@@ -108,6 +108,78 @@ public sealed class BookingListRequest
     };
 }
 
+/// <summary>Picks the best free objects to block.</summary>
+public sealed class BlockBestAvailableRequest
+{
+    /// <summary>How many objects to block.</summary>
+    public required int Qty { get; set; }
+
+    /// <summary>When the block ends, in epoch milliseconds.</summary>
+    public required long ReleaseAt { get; set; }
+
+    /// <summary>
+    /// Your own reference, up to 160 characters. Send it with the labels to book these seats later.
+    /// </summary>
+    public required string BlockRef { get; set; }
+
+    /// <summary>Only this category.</summary>
+    public string? CategoryKey { get; set; }
+
+    /// <summary>Only this zone.</summary>
+    public string? ZoneId { get; set; }
+
+    /// <summary>Objects to sit near: 1 to 10 labels.</summary>
+    public IEnumerable<string>? NearLabels { get; set; }
+
+    /// <summary>Whether to prefer seats on an aisle.</summary>
+    public bool? PreferAisle { get; set; }
+
+    /// <summary>Sales channels to pick from.</summary>
+    public IEnumerable<string>? ChannelIds { get; set; }
+
+    /// <summary>Whether to pick from every channel.</summary>
+    public bool? IgnoreChannelRestrictions { get; set; }
+
+    /// <summary>Reason kept in the event log.</summary>
+    public string? Reason { get; set; }
+
+    internal Dictionary<string, object?> ToBody()
+        => Body.Of(
+            ("qty", Qty), ("releaseAt", ReleaseAt), ("blockRef", BlockRef),
+            ("categoryKey", CategoryKey), ("zoneId", ZoneId), ("nearLabels", NearLabels?.ToList()),
+            ("preferAisle", PreferAisle), ("channelIds", ChannelIds?.ToList()),
+            ("ignoreChannelRestrictions", IgnoreChannelRestrictions), ("reason", Reason));
+}
+
+/// <summary>Puts booked objects up for resale.</summary>
+public sealed class PutUpForResaleRequest
+{
+    /// <summary>Object labels: 1 to 500.</summary>
+    public required IEnumerable<string> Objects { get; set; }
+
+    /// <summary>Your own listing id; the API makes one when it is left out.</summary>
+    public string? ListingId { get; set; }
+
+    internal Dictionary<string, object?> ToBody()
+        => Body.Of(("objects", Objects.ToList()), ("listingId", ListingId));
+}
+
+/// <summary>Checkpoint and page size for booking and cancellation activity.</summary>
+public sealed class BookingChangeListRequest
+{
+    /// <summary>The <c>checkpoint</c> or <c>nextAfter</c> of an earlier answer.</summary>
+    public long? After { get; set; }
+
+    /// <summary>Page size, capped at 200.</summary>
+    public int? Limit { get; set; }
+
+    internal Dictionary<string, string?> ToQuery() => new()
+    {
+        ["after"] = After?.ToString(),
+        ["limit"] = Limit?.ToString(),
+    };
+}
+
 /// <summary>
 /// Holds, booking, blocking and availability.
 /// </summary>
@@ -342,6 +414,15 @@ public sealed class InventoryService
         string eventKey, CancellationToken cancellationToken = default)
         => _client.PostAsync(Path(eventKey, "/unblock-all"), null, null, cancellationToken);
 
+    /// <summary>
+    /// Picks the best free objects and blocks them until a set time. Single-attempt.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> BlockBestAvailableAsync(
+        string eventKey, BlockBestAvailableRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            Path(eventKey, "/best-available-block"), request.ToBody(), null, cancellationToken);
+
     /// <summary>Reads per-object availability rules.</summary>
     public Task<IReadOnlyDictionary<string, object?>> RetrieveAvailabilityAsync(
         string eventKey, CancellationToken cancellationToken = default)
@@ -370,6 +451,45 @@ public sealed class InventoryService
             Path(eventKey, $"/bookings/{SeatLayerClient.Escape(NormalizeBookingRef(bookingRef))}"),
             null,
             cancellationToken);
+
+    /// <summary>Puts booked objects up for resale. Single-attempt.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> PutUpForResaleAsync(
+        string eventKey, PutUpForResaleRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.PutAsync(
+            Path(eventKey, "/actions/put-up-for-resale"), request.ToBody(), cancellationToken);
+
+    /// <summary>Takes objects off the resale market. Single-attempt.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> RemoveFromResaleAsync(
+        string eventKey, IEnumerable<string> objects, CancellationToken cancellationToken = default)
+        => _client.PutAsync(
+            Path(eventKey, "/actions/remove-from-resale"),
+            Body.Of(("objects", objects.ToList())),
+            cancellationToken);
+
+    /// <summary>Lists the objects on the resale market now.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ListResaleListingsAsync(
+        string eventKey, CancellationToken cancellationToken = default)
+        => _client.GetAsync(Path(eventKey, "/resale-listings"), null, cancellationToken);
+
+    /// <summary>Counts the resale market, and the seats resold since a time.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> RetrieveResaleSummaryAsync(
+        string eventKey, long? since = null, CancellationToken cancellationToken = default)
+        => _client.GetAsync(
+            Path(eventKey, "/resale-summary"),
+            new Dictionary<string, string?> { ["since"] = since?.ToString() },
+            cancellationToken);
+
+    /// <summary>
+    /// Lists booking and cancellation activity after a checkpoint, oldest first. Keep the
+    /// <c>checkpoint</c> of one answer and send it as <c>After</c> the next time to read only what
+    /// is new.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> ListBookingChangesAsync(
+        string eventKey, BookingChangeListRequest? request = null,
+        CancellationToken cancellationToken = default)
+        => _client.GetAsync(
+            Path(eventKey, "/booking-changes"), (request ?? new()).ToQuery(), cancellationToken);
 
     private static string NormalizeBookingRef(string? bookingRef)
     {
@@ -568,6 +688,18 @@ public sealed class WebhooksService
         string webhookId, CancellationToken cancellationToken = default)
         => _client.DeleteAsync($"/v1/webhooks/{SeatLayerClient.Escape(webhookId)}", cancellationToken);
 
+    /// <summary>
+    /// Replaces a webhook's signing secret. The new secret is returned once; the webhook and its
+    /// history stay as they are. Single-attempt.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> RotateSecretAsync(
+        string webhookId, CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            $"/v1/webhooks/{SeatLayerClient.Escape(webhookId)}/rotate-secret",
+            null,
+            null,
+            cancellationToken);
+
     /// <summary>Lists recent delivery attempts for a subscription.</summary>
     public Task<IReadOnlyDictionary<string, object?>> ListDeliveriesAsync(
         string webhookId, CancellationToken cancellationToken = default)
@@ -589,6 +721,15 @@ public sealed class WebhooksService
                 ["status"] = status,
                 ["before"] = before?.ToString(),
             },
+            cancellationToken);
+
+    /// <summary>Sends one stored delivery again, to its own webhook only. Single-attempt.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ReplayDeliveryAsync(
+        string webhookId, string deliveryId, CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            $"/v1/webhooks/{SeatLayerClient.Escape(webhookId)}/deliveries/{SeatLayerClient.Escape(deliveryId)}/retry",
+            null,
+            null,
             cancellationToken);
 }
 
