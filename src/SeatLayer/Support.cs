@@ -25,7 +25,7 @@ public sealed class SeatLayerClientOptions
 /// <summary>Validates the Idempotency-Key charset the API enforces.</summary>
 internal static partial class IdempotencyKey
 {
-    [GeneratedRegex(@"^[A-Za-z0-9._:-]{1,128}$")]
+    [GeneratedRegex(@"\A[A-Za-z0-9._:-]{1,128}\z")]
     private static partial Regex Pattern();
 
     internal static void Validate(string key)

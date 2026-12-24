@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0 (2026-12-24)
+
+- Fixed: a mutation without a body, such as `Events.DeleteAsync`, could go out twice. `HttpClient`
+  repeats a request without content on its own when a kept connection turns out to be closed. It is
+  now sent once.
+- Faster: the client asks for compressed answers. It also opens a new connection every 5 minutes, so
+  a long-lived client notices a DNS change. Your own `HttpClient` keeps its own settings.
+- `Retry-After` is honoured on a `503` as well as a `429`: up to 10 and 60 seconds. When the API
+  asks for longer, the exception comes back at once instead of blocking your request for that long.
+  The header is read the same way in every culture.
+- An idempotency key that ends in a line break is refused.
+
 ## 0.10.0 (2026-12-14)
 
 - Offer prices can have cents: `TicketReleaseInput.Price` is now `decimal` (was `int`) and
