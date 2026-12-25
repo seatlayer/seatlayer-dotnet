@@ -42,7 +42,7 @@ dotnet add package SeatLayer
 Or pin it in your project file:
 
 ```xml
-<PackageReference Include="SeatLayer" Version="0.11.0" />
+<PackageReference Include="SeatLayer" Version="0.12.0" />
 ```
 
 `SeatLayer` is published on NuGet. Requires .NET 8 or newer. **No package dependencies**: `HttpClient`, `System.Text.Json` and

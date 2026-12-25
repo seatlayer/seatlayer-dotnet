@@ -271,6 +271,7 @@ public class GuestsPricesOperationTests
                 ZoneId = "zone-1",
                 NearLabels = new[] { "A-1" },
                 PreferAisle = true,
+                Accessibility = new[] { "step-free" },
                 ChannelIds = new[] { "ch_1" },
                 IgnoreChannelRestrictions = true,
                 Reason = "Reseat",
@@ -278,7 +279,7 @@ public class GuestsPricesOperationTests
             "POST /v1/events/ev%20a%2F1/best-available-block",
             "{\"qty\":3,\"releaseAt\":1798848000000,\"blockRef\":\"offer-1\","
             + "\"categoryKey\":\"stalls\",\"zoneId\":\"zone-1\",\"nearLabels\":[\"A-1\"],"
-            + "\"preferAisle\":true,\"channelIds\":[\"ch_1\"],"
+            + "\"preferAisle\":true,\"accessibility\":[\"step-free\"],\"channelIds\":[\"ch_1\"],"
             + "\"ignoreChannelRestrictions\":true,\"reason\":\"Reseat\"}",
             null
         },
