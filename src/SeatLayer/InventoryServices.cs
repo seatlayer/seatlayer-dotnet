@@ -35,6 +35,9 @@ public sealed class BestAvailableRequest
 
     /// <summary>Starts from the aisle.</summary>
     public bool? PreferAisle { get; set; }
+
+    /// <summary>Only objects with at least one of these accessibility needs, such as <c>wheelchair</c>.</summary>
+    public IEnumerable<string>? Accessibility { get; set; }
 }
 
 /// <summary>Full public hold request, including variable-capacity selections.</summary>
@@ -158,6 +161,9 @@ public sealed class BlockBestAvailableRequest
     /// <summary>Whether to prefer seats on an aisle.</summary>
     public bool? PreferAisle { get; set; }
 
+    /// <summary>Only objects with at least one of these accessibility needs, such as <c>wheelchair</c>.</summary>
+    public IEnumerable<string>? Accessibility { get; set; }
+
     /// <summary>Sales channels to pick from.</summary>
     public IEnumerable<string>? ChannelIds { get; set; }
 
@@ -171,7 +177,8 @@ public sealed class BlockBestAvailableRequest
         => Body.Of(
             ("qty", Qty), ("releaseAt", ReleaseAt), ("blockRef", BlockRef),
             ("categoryKey", CategoryKey), ("zoneId", ZoneId), ("nearLabels", NearLabels?.ToList()),
-            ("preferAisle", PreferAisle), ("channelIds", ChannelIds?.ToList()),
+            ("preferAisle", PreferAisle), ("accessibility", Accessibility?.ToList()),
+            ("channelIds", ChannelIds?.ToList()),
             ("ignoreChannelRestrictions", IgnoreChannelRestrictions), ("reason", Reason));
 }
 
@@ -279,7 +286,8 @@ public sealed class InventoryService
                 ("channelIds", request.ChannelIds?.ToList()),
                 ("ignoreChannelRestrictions", request.IgnoreChannelRestrictions),
                 ("reason", request.Reason),
-                ("nearLabels", request.NearLabels?.ToList()), ("preferAisle", request.PreferAisle)),
+                ("nearLabels", request.NearLabels?.ToList()), ("preferAisle", request.PreferAisle),
+                ("accessibility", request.Accessibility?.ToList())),
             request.IdempotencyKey,
             cancellationToken);
 
@@ -310,7 +318,8 @@ public sealed class InventoryService
                 ("channelIds", request.ChannelIds?.ToList()),
                 ("ignoreChannelRestrictions", request.IgnoreChannelRestrictions),
                 ("reason", request.Reason),
-                ("nearLabels", request.NearLabels?.ToList()), ("preferAisle", request.PreferAisle)),
+                ("nearLabels", request.NearLabels?.ToList()), ("preferAisle", request.PreferAisle),
+                ("accessibility", request.Accessibility?.ToList())),
             request.IdempotencyKey,
             cancellationToken);
     }
