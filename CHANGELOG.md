@@ -22,6 +22,10 @@
   failed change later with the same key.
 - New: `alreadyBooked` on a booking's answer names the seats an earlier call with the same booking
   reference had booked.
+- New: `Seasons.ListSeasonStandingAreasAsync` and `Seasons.ReplaceSeasonStandingAreasAsync` choose
+  the standing areas a season sells, and how many places in each.
+- New: `Sessions.CreateDesignerSessionAsync` takes `Workspace` and `Chart`: your own ids for the
+  workspace and the chart. The first call with a new id makes them.
 
 ## 0.12.0 (2026-12-25)
 

@@ -109,7 +109,7 @@ new SeatLayerClient(secretKey, new SeatLayerClientOptions { HttpClient = factory
 
 ## Season tickets (Fixed Renewable Seasons)
 
-`client.Seasons` has all 90 season operations: seasons and their packages, dates and package prices
+`client.Seasons` has all 92 season operations: seasons and their packages, dates and package prices
 (per price type, set with `SeasonPackagePrice.PriceTypeKey`: `adult`, `child`, `concession`,
 `senior` or `student`), sales windows, checkout tests, buyer sessions and booking, holder imports
 and the holder list, season orders, renewals (offers, quotes, intents, checkouts and hosted renewal
@@ -523,7 +523,7 @@ you set yourself is never passed.
 | Call | After a lost answer or a 5xx |
 | --- | --- |
 | Reads | Sent again |
-| The 49 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
+| The 50 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
 | `Inventory.HoldAsync`, `Inventory.HoldBestAvailableAsync` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `ReplaceHoldId` is sent once |
 | `Inventory.BookAsync`, `Inventory.BookLabelsAsync`, `Inventory.BoxOfficeBookAsync` | Sent again: one booking reference books each seat once |
 | `Seasons.BookSeasonHoldAsync`, `PerformanceGroups.BookHoldAsync`, `Seasons.CommitSeasonRenewalOfferAsync`, `Seasons.CancelSeasonBookingAsync` | Sent again: your action id names the booking, the renewal or the cancel, so it is made once |
@@ -535,12 +535,12 @@ refused) and after a 429, because the API did nothing in both cases.
 
 **When every try fails.** You get the last failure: a `SeatLayerException` with the API's `Status`
 and `Code`, or a `SeatLayerConnectionException` when there was no usable answer. After a
-`SeatLayerConnectionException` or a 5xx the change may still have been made. For the 49 changes the
+`SeatLayerConnectionException` or a 5xx the change may still have been made. For the 50 changes the
 error has `IdempotencyKey`: send the same call with that key to finish it. For a booking send the
 same booking reference again, and for a season or run booking the same action id too. For any other
 change, read the state first.
 
-**Exact header replay.** Forty-nine mutations use it:
+**Exact header replay.** Fifty mutations use it:
 
 - `Charts.CreateAsync`, `Charts.CopyAsync`, `Templates.InstantiateTemplateAsync`,
   `Events.CreateAsync`, `Workspaces.CreateAsync`, `PerformanceGroups.CreateAsync`
@@ -550,10 +550,11 @@ change, read the state first.
   `CreateSeasonHolderImportFromSeasonAsync`, `CreateSeasonPerformancesAsync`,
   `AttachSeasonPerformancesAsync`, `DeleteSeasonPerformanceAsync`, `UpdateSeasonPlanAsync`,
   `DeleteSeasonPlanAsync`, `PublishSeasonAsync`, `CreateSeasonCheckoutTestAsync`,
-  `ReplaceSeasonPackagePricesAsync`, `AttachSeasonPlanPerformanceAsync`,
-  `DeleteSeasonPlanPerformanceAsync`, `MarkSeasonPerformancePastAsync`, `RefundSeasonOrderAsync`,
-  `CancelSeasonOrderAsync`, `CancelSeasonOrderDateAsync`, `RefundSeasonPerformanceAsync`,
-  `CreateSeasonRenewalCheckoutAsync`, `SetAsideSeasonBlockAsync`, `ReleaseSeasonBlockAsync`, and `ReleaseSeasonLapsedOffersAsync`
+  `ReplaceSeasonPackagePricesAsync`, `ReplaceSeasonStandingAreasAsync`,
+  `AttachSeasonPlanPerformanceAsync`, `DeleteSeasonPlanPerformanceAsync`,
+  `MarkSeasonPerformancePastAsync`, `RefundSeasonOrderAsync`, `CancelSeasonOrderAsync`,
+  `CancelSeasonOrderDateAsync`, `RefundSeasonPerformanceAsync`, `CreateSeasonRenewalCheckoutAsync`,
+  `SetAsideSeasonBlockAsync`, `ReleaseSeasonBlockAsync`, and `ReleaseSeasonLapsedOffersAsync`
 - `Holders.UpdateHolderAsync`, `Holders.CreateHolderTransferAsync`,
   `Holders.CreateHolderReturnAsync`, `Holders.CreateHolderRenewalCheckoutAsync`,
   `Orders.RefundEventOrderAsync`, and `Orders.CancelEventOrderAsync`
@@ -612,7 +613,7 @@ payment gateway, sales readiness and state, the booking fee, and discount codes.
 | `Webhooks` | `ListAsync` `CreateAsync` `UpdateAsync` `DeleteAsync` `ListDeliveriesAsync` `SendTestAsync` `RotateSecretAsync` `ReplayDeliveryAsync` |
 | `Workspaces` | `ListAsync` `CreateAsync` `RetrieveAsync` `UpdateAsync` `UpdateDefaultRegionAsync` |
 | `PerformanceGroups` | `ListAsync` `CreateAsync` `RetrieveAsync` `DeleteAsync` `ActivateAsync` `CloseAsync` `RetrieveLifecycleAsync` `CreateBuyerAccessSessionAsync` `ListBuyerAccessSessionsAsync` `RevokeBuyerAccessSessionAsync` `RetrieveHoldAsync` `BookHoldAsync` `RetrieveBookingAsync` `UpdateAsync` |
-| `Seasons` | 90 operations for catalogue and Plan lifecycle, performances and package prices, publishing and checkout tests, sales windows, buyer access and booking, holder imports, holders and Season orders, renewals and hosted renewal links, occurrence amendments, returns and reclaims, bulk refunds and jobs, reports and CSV exports, audit, outbox, and support export |
+| `Seasons` | 92 operations for catalogue and Plan lifecycle, performances and package prices, standing areas, publishing and checkout tests, sales windows, buyer access and booking, holder imports, holders and Season orders, renewals and hosted renewal links, occurrence amendments, returns and reclaims, bulk refunds and jobs, reports and CSV exports, audit, outbox, and support export |
 
 The client itself has `RetrieveMeAsync`, which checks the key and reads what it belongs to, and
 `ReadyAsync`.
@@ -668,7 +669,7 @@ Stripe, PayPal and Square, straight into your own account.
 
 ### How do I sell season tickets and renewals through an API?
 
-The season API is in this SDK: `client.Seasons` has all 90 season operations. You create a season
+The season API is in this SDK: `client.Seasons` has all 92 season operations. You create a season
 from its dates with `CreateSeasonAsync`, the buyer chooses one seat in the browser `SeasonPicker`
 and the season hold takes it on every date at once, and your server books it with
 `BookSeasonHoldAsync`; for the next season, `CreateSeasonRenewalOffersAsync` offers each holder the

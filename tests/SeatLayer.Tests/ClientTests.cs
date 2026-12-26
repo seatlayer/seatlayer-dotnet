@@ -846,6 +846,28 @@ public class ClientTests
     }
 
     [Fact]
+    public async Task NamesADesignerSessionsWorkspaceAndChartByYourOwnIds()
+    {
+        var (client, handler) = Build(new[] { Ok("{\"session\":{\"id\":\"dse_1\"}}") });
+
+        await client.Sessions.CreateDesignerSessionAsync(new DesignerSessionRequest
+        {
+            Workspace = new DesignerOwnId { ExternalRef = "club_42", Name = "City Rovers" },
+            Chart = new DesignerOwnId { ExternalRef = "main-ground" },
+            AllowedOrigin = "https://designer.example",
+        });
+
+        using var body = JsonDocument.Parse(handler.Calls[0].Body!);
+        Assert.Equal(
+            "{\"externalRef\":\"club_42\",\"name\":\"City Rovers\"}",
+            body.RootElement.GetProperty("workspace").GetRawText());
+        Assert.Equal(
+            "{\"externalRef\":\"main-ground\"}", body.RootElement.GetProperty("chart").GetRawText());
+        Assert.False(body.RootElement.TryGetProperty("workspaceId", out _));
+        Assert.False(body.RootElement.TryGetProperty("chartId", out _));
+    }
+
+    [Fact]
     public async Task CreatesOriginBoundBuyerAccessSession()
     {
         var (client, handler) = Build(new[] { Status(HttpStatusCode.Created, "{\"token\":\"bas_x\"}") });

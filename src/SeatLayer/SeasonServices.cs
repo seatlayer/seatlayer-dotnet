@@ -627,6 +627,27 @@ public sealed class SeasonPackagePrice
     public required long UnitPrice { get; set; }
 }
 
+/// <summary>One standing area a Season sells.</summary>
+public sealed class SeasonStandingArea
+{
+    /// <summary>The area's id on the floor plan, from the list of standing areas.</summary>
+    public required string AreaId { get; set; }
+
+    /// <summary>The most places the Season may sell here. Leave it out for no limit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxPlaces { get; set; }
+}
+
+/// <summary>Replaces the standing areas a Season sells.</summary>
+public sealed class SeasonStandingAreasRequest
+{
+    /// <summary>The areas the Season sells. An area left out stays with single tickets.</summary>
+    public required IEnumerable<SeasonStandingArea> Areas { get; set; }
+
+    /// <summary>Optional key for exact server response replay.</summary>
+    public string? IdempotencyKey { get; set; }
+}
+
 /// <summary>Replaces a package price table.</summary>
 public sealed class SeasonPackagePricesRequest
 {
@@ -1516,6 +1537,25 @@ public sealed class SeasonsService
             HttpMethod.Put,
             Path(seasonKey, $"/plans/{SeatLayerClient.Escape(planKey)}/prices"),
             Body.Of(("prices", request.Prices.ToList()), ("currency", request.Currency)),
+            request.IdempotencyKey,
+            cancellationToken);
+
+    /// <summary>Lists the floor plan's standing areas and which of them the Season sells.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ListSeasonStandingAreasAsync(
+        string seasonKey, CancellationToken cancellationToken = default)
+        => _client.GetAsync(Path(seasonKey, "/standing-areas"), null, cancellationToken);
+
+    /// <summary>
+    /// Chooses the standing areas a Season sells, with header replay. An area left out stops
+    /// selling for the Season; places already sold stay sold.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> ReplaceSeasonStandingAreasAsync(
+        string seasonKey, SeasonStandingAreasRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.MutationWithHeaderReplayAsync(
+            HttpMethod.Put,
+            Path(seasonKey, "/standing-areas"),
+            Body.Of(("areas", request.Areas.ToList())),
             request.IdempotencyKey,
             cancellationToken);
 

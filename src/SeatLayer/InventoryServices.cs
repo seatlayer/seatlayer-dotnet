@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace SeatLayer;
 
 /// <summary>Asks SeatLayer to choose the objects.</summary>
@@ -590,14 +592,33 @@ public sealed class InventoryService
     }
 }
 
+/// <summary>
+/// A workspace or a chart named by your own id. It is made when there is none yet.
+/// </summary>
+public sealed class DesignerOwnId
+{
+    /// <summary>Your own id for it.</summary>
+    public required string ExternalRef { get; set; }
+
+    /// <summary>Its name when it is made. Left out: <c>ExternalRef</c>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Name { get; set; }
+}
+
 /// <summary>Full authority and feature request for a designer session.</summary>
 public sealed class DesignerSessionRequest
 {
-    /// <summary>Workspace containing the chart.</summary>
-    public required string WorkspaceId { get; set; }
+    /// <summary>Workspace containing the chart, by SeatLayer's id. Set this or <see cref="Workspace"/>.</summary>
+    public string? WorkspaceId { get; set; }
 
-    /// <summary>Chart to open.</summary>
-    public required string ChartId { get; set; }
+    /// <summary>Workspace containing the chart, by your own id.</summary>
+    public DesignerOwnId? Workspace { get; set; }
+
+    /// <summary>Chart to open, by SeatLayer's id. Set this or <see cref="Chart"/>.</summary>
+    public string? ChartId { get; set; }
+
+    /// <summary>Chart to open, by your own id in the workspace.</summary>
+    public DesignerOwnId? Chart { get; set; }
 
     /// <summary>Exact browser origin allowed to consume the token.</summary>
     public required string AllowedOrigin { get; set; }
@@ -740,7 +761,8 @@ public sealed class SessionsService
         => _client.PostAsync(
             "/v1/designer/sessions",
             Body.Of(
-                ("workspaceId", request.WorkspaceId), ("chartId", request.ChartId),
+                ("workspaceId", request.WorkspaceId), ("workspace", request.Workspace),
+                ("chartId", request.ChartId), ("chart", request.Chart),
                 ("allowedOrigin", request.AllowedOrigin), ("authority", request.Authority),
                 ("canPublish", request.CanPublish), ("mode", request.Mode),
                 ("safeModeOptions", request.SafeModeOptions), ("features", request.Features),

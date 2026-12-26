@@ -40,9 +40,9 @@ public class SeasonTests
     }
 
     [Fact]
-    public async Task MapsAll90SeasonOperationsAndExactReplayClasses()
+    public async Task MapsAll92SeasonOperationsAndExactReplayClasses()
     {
-        var (client, handler) = Build(Enumerable.Range(0, 90).Select(_ => Ok()));
+        var (client, handler) = Build(Enumerable.Range(0, 92).Select(_ => Ok()));
         var seasons = client.Seasons;
 
         await seasons.ListSeasonsAsync(new SeasonListRequest
@@ -258,6 +258,16 @@ public class SeasonTests
             ExpectedRevision = 7, Scope = new SeasonBlockReleaseScope { All = true }, EventKeys = new[] { "ev/1" },
             At = "2026-12-01T10:00:00Z", Reason = "Unsold",
         });
+        await seasons.ListSeasonStandingAreasAsync("sea/a");
+        await seasons.ReplaceSeasonStandingAreasAsync("sea/a", new SeasonStandingAreasRequest
+        {
+            Areas = new[]
+            {
+                new SeasonStandingArea { AreaId = "north", MaxPlaces = 250 },
+                new SeasonStandingArea { AreaId = "south" },
+            },
+            IdempotencyKey = "areas-1",
+        });
 
         var expected = new (HttpMethod Method, string Url)[]
         {
@@ -351,9 +361,11 @@ public class SeasonTests
             (HttpMethod.Post, "https://api.seatlayer.io/v1/seasons/sea%2Fa/block"),
             (HttpMethod.Get, "https://api.seatlayer.io/v1/seasons/sea%2Fa/block"),
             (HttpMethod.Post, "https://api.seatlayer.io/v1/seasons/sea%2Fa/block/release"),
+            (HttpMethod.Get, "https://api.seatlayer.io/v1/seasons/sea%2Fa/standing-areas"),
+            (HttpMethod.Put, "https://api.seatlayer.io/v1/seasons/sea%2Fa/standing-areas"),
         };
 
-        Assert.Equal(90, handler.Calls.Count);
+        Assert.Equal(92, handler.Calls.Count);
         Assert.Null(handler.Calls[26].Body);
         Assert.Equal(expected.Length, handler.Calls.Count);
         for (var index = 0; index < expected.Length; index++)
@@ -372,9 +384,9 @@ public class SeasonTests
             [55] = null, [56] = null, [58] = "prices-1", [60] = "plan-perf-1",
             [61] = "plan-perf-2", [62] = "past-1", [66] = "refund-1", [67] = "cancel-order-1",
             [68] = "cancel-date-1", [80] = "refund-date-1", [85] = "renew-1", [86] = null,
-            [87] = "block-1", [89] = null,
+            [87] = "block-1", [89] = null, [91] = "areas-1",
         };
-        Assert.Equal(28, replayKeys.Count);
+        Assert.Equal(29, replayKeys.Count);
         for (var index = 0; index < handler.Calls.Count; index++)
         {
             if (replayKeys.TryGetValue(index, out var key))
@@ -395,7 +407,7 @@ public class SeasonTests
             }
         }
 
-        // Bodies of the 39 operations added after the first 48. Null means no body at all.
+        // Bodies of the operations added after the first 48. Null means no body at all.
         var bodies = new Dictionary<int, string?>
         {
             [48] = "{\"sourceSeasonId\":\"sea_2026\",\"successorPlanActivationId\":\"activation_3\",\"dryRun\":true}",
@@ -440,8 +452,10 @@ public class SeasonTests
             [87] = "{\"expectedRevision\":7,\"keepForSingleTickets\":{\"labels\":[\"A-6\"]}}",
             [88] = null,
             [89] = "{\"expectedRevision\":7,\"scope\":{\"all\":true},\"eventKeys\":[\"ev/1\"],\"at\":\"2026-12-01T10:00:00Z\",\"reason\":\"Unsold\"}",
+            [90] = null,
+            [91] = "{\"areas\":[{\"areaId\":\"north\",\"maxPlaces\":250},{\"areaId\":\"south\"}]}",
         };
-        Assert.Equal(42, bodies.Count);
+        Assert.Equal(44, bodies.Count);
         foreach (var (index, body) in bodies)
         {
             if (body is null)
