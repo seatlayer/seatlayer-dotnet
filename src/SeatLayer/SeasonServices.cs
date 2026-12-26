@@ -215,8 +215,17 @@ public sealed class SeasonBuyerAccessSessionRequest
     /// <summary>Exact browser origin allowed to consume the token.</summary>
     public required string AllowedOrigin { get; set; }
 
-    /// <summary>Whether public inventory is visible.</summary>
+    /// <summary>
+    /// Whether public inventory is visible. False only beside <see cref="ChannelIds"/>: the buyer
+    /// then sees those channels' seats alone.
+    /// </summary>
     public bool IncludePublic { get; set; }
+
+    /// <summary>
+    /// Season channels this buyer may take seats from, up to 20. Each must have the access intent
+    /// <c>server</c>.
+    /// </summary>
+    public IEnumerable<string>? ChannelIds { get; set; }
 
     /// <summary>Requested token lifetime in seconds.</summary>
     public int? ExpiresInSeconds { get; set; }
@@ -663,6 +672,57 @@ public sealed class SeasonTablesRequest
 
     /// <summary>Optional key for exact server response replay.</summary>
     public string? IdempotencyKey { get; set; }
+}
+
+/// <summary>Creates a Season sales channel: the same seats kept on every date.</summary>
+public sealed class SeasonChannelCreateRequest
+{
+    /// <summary>The name your team and the buyers of its link see, once per Season.</summary>
+    public required string Name { get; set; }
+
+    /// <summary>
+    /// Who sells the seats: <c>hosted_link</c> a private link, <c>internal</c> your own staff,
+    /// <c>server</c> your own website or app, <c>none</c> (the default) nobody for now.
+    /// </summary>
+    public string? AccessIntent { get; set; }
+
+    /// <summary>
+    /// When its free seats go back to Public sale by themselves, in epoch milliseconds. Left out:
+    /// they stay until you give them back.
+    /// </summary>
+    public long? ReleaseAt { get; set; }
+
+    /// <summary>Optional key for exact server response replay.</summary>
+    public string? IdempotencyKey { get; set; }
+}
+
+/// <summary>Changes a Season channel. Fields left out stay as they are.</summary>
+public sealed class SeasonChannelUpdateRequest
+{
+    private Assigned<long?> _releaseAt;
+
+    /// <summary>Replacement name.</summary>
+    public string? Name { get; set; }
+
+    /// <summary><c>hosted_link</c>, <c>internal</c>, <c>server</c> or <c>none</c>.</summary>
+    public string? AccessIntent { get; set; }
+
+    /// <summary>
+    /// When its free seats go back, in epoch milliseconds. An assigned null keeps them until you
+    /// give them back.
+    /// </summary>
+    public long? ReleaseAt
+    {
+        get => _releaseAt.Value;
+        set => _releaseAt = new(value);
+    }
+
+    internal Dictionary<string, object?> ToBody()
+    {
+        var body = Body.Of(("name", Name), ("accessIntent", AccessIntent));
+        _releaseAt.AddTo(body, "releaseAt");
+        return body;
+    }
 }
 
 /// <summary>Replaces a package price table.</summary>
@@ -1112,6 +1172,7 @@ public sealed class SeasonsService
             Body.Of(
                 ("allowedOrigin", request.AllowedOrigin),
                 ("includePublic", request.IncludePublic),
+                ("channelIds", request.ChannelIds?.ToList()),
                 ("expiresInSeconds", request.ExpiresInSeconds),
                 ("maxQuantity", request.MaxQuantity),
                 ("buyerRef", request.BuyerRef),
@@ -1593,6 +1654,99 @@ public sealed class SeasonsService
             Body.Of(("categoryKeys", request.CategoryKeys.ToList())),
             request.IdempotencyKey,
             cancellationToken);
+
+    /// <summary>Lists the Season's sales channels, with what each keeps, sold and earned.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ListSeasonChannelsAsync(
+        string seasonKey, CancellationToken cancellationToken = default)
+        => _client.GetAsync(Path(seasonKey, "/channels"), null, cancellationToken);
+
+    /// <summary>Creates a Season sales channel, with header replay.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> CreateSeasonChannelAsync(
+        string seasonKey, SeasonChannelCreateRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.PostHeaderReplayAsync(
+            Path(seasonKey, "/channels"),
+            Body.Of(
+                ("name", request.Name),
+                ("accessIntent", request.AccessIntent),
+                ("releaseAt", request.ReleaseAt)),
+            request.IdempotencyKey,
+            cancellationToken);
+
+    /// <summary>Changes a Season channel's name, who sells it, or when its seats go back.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> UpdateSeasonChannelAsync(
+        string seasonKey, string channelId, SeasonChannelUpdateRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.PatchAsync(ChannelPath(seasonKey, channelId), request.ToBody(), cancellationToken);
+
+    /// <summary>Lists the seat labels of each channel. Seats on Public sale are not in it.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ListSeasonChannelSeatsAsync(
+        string seasonKey, CancellationToken cancellationToken = default)
+        => _client.GetAsync(Path(seasonKey, "/channels/seats"), null, cancellationToken);
+
+    /// <summary>
+    /// Gives seats to a channel on every date, up to 5,000 a call, or back to Public sale with a null
+    /// <paramref name="channelId"/>. <c>refused</c> in the answer names each seat that stayed where it
+    /// was.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> UpdateSeasonChannelAssignmentsAsync(
+        string seasonKey, string? channelId, IEnumerable<string> labels,
+        CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            Path(seasonKey, "/channels/assignments"),
+            new Dictionary<string, object?> { ["channelId"] = channelId, ["labels"] = labels.ToList() },
+            null,
+            cancellationToken);
+
+    /// <summary>Gives a channel's free seats back to Public sale on every date now. The channel stays.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> GiveBackSeasonChannelSeatsAsync(
+        string seasonKey, string channelId, CancellationToken cancellationToken = default)
+        => _client.PostAsync(ChannelPath(seasonKey, channelId, "/give-back"), null, null, cancellationToken);
+
+    /// <summary>Ends a channel: its private links stop at once and its free seats go back to Public sale.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ArchiveSeasonChannelAsync(
+        string seasonKey, string channelId, CancellationToken cancellationToken = default)
+        => _client.PostAsync(ChannelPath(seasonKey, channelId, "/archive"), null, null, cancellationToken);
+
+    /// <summary>
+    /// Creates a private link that sells the channel's seats. The <c>url</c> appears once: store it at
+    /// once. This call is sent once.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> CreateSeasonAccessLinkAsync(
+        string seasonKey, string channelId, AccessLinkCreateRequest? request = null,
+        CancellationToken cancellationToken = default)
+        => _client.PostAsync(
+            ChannelPath(seasonKey, channelId, "/access-links"),
+            Body.Of(
+                ("label", request?.Label),
+                ("includePublic", request?.IncludePublic),
+                ("expiresAt", request?.ExpiresAt),
+                ("maxRedemptions", request?.MaxRedemptions),
+                ("maxQuantity", request?.MaxQuantity),
+                ("sessionTtlSeconds", request?.SessionTtlSeconds),
+                ("reason", request?.Reason)),
+            null,
+            cancellationToken);
+
+    /// <summary>Lists a channel's private links. Never the address itself.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ListSeasonAccessLinksAsync(
+        string seasonKey, string channelId, CancellationToken cancellationToken = default)
+        => _client.GetAsync(ChannelPath(seasonKey, channelId, "/access-links"), null, cancellationToken);
+
+    /// <summary>
+    /// Turns a private link off. <paramref name="endActiveSessions"/> also ends the visits of buyers who
+    /// opened it before.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> RevokeSeasonAccessLinkAsync(
+        string seasonKey, string channelId, string linkId, bool endActiveSessions = false,
+        CancellationToken cancellationToken = default)
+        => _client.DeleteAsync(
+            ChannelPath(seasonKey, channelId, $"/access-links/{SeatLayerClient.Escape(linkId)}"),
+            new Dictionary<string, string?> { ["endActiveSessions"] = endActiveSessions ? "1" : null },
+            cancellationToken);
+
+    private static string ChannelPath(string seasonKey, string channelId, string suffix = "")
+        => Path(seasonKey, $"/channels/{SeatLayerClient.Escape(channelId)}{suffix}");
 
     /// <summary>
     /// Lists every package price table for a Season. Each price carries its <c>priceTypeKey</c>

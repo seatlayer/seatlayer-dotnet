@@ -258,10 +258,11 @@ public class AddedOptionsTests
                 Purpose = "rehearsal",
                 BuyerEmail = "sarah@example.com",
                 BuyerName = "Sarah",
+                ChannelIds = new[] { "chn_1" },
             }),
             "POST /v1/seasons/se_1/buyer-access-sessions",
             "{\"allowedOrigin\":\"https://app.example\",\"includePublic\":true,\"planActivationId\":\"pa_1\","
-            + "\"purpose\":\"rehearsal\",\"buyerEmail\":\"sarah@example.com\",\"buyerName\":\"Sarah\"}",
+            + "\"purpose\":\"rehearsal\",\"buyerEmail\":\"sarah@example.com\",\"buyerName\":\"Sarah\",\"channelIds\":[\"chn_1\"]}",
             null
         },
         {
