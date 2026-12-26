@@ -353,4 +353,33 @@ public class RetryTests
         Assert.Equal("[\"A-1\"]", JsonSerializer.Serialize(afterLostTry["booked"]));
         Assert.Equal("[]", JsonSerializer.Serialize(asked["booked"]));
     }
+
+    [Fact]
+    public async Task ASeasonOrRunBookingGoesOutAgainUnderItsActionId()
+    {
+        var calls = new Func<SeatLayerClient, Task>[]
+        {
+            client => client.Seasons.BookSeasonHoldAsync("sea_1", "sop_1",
+                new SeasonBookHoldRequest { BookActionId = "book-1", BookingRef = "order-1" }),
+            client => client.Seasons.CancelSeasonBookingAsync("sea_1", "book-1", new SeasonCancelBookingRequest
+            {
+                CancelActionId = "cancel-1", BookingRef = "order-1", PlanActivationId = "pa_1", RightDisposition = "release",
+            }),
+            client => client.Seasons.CommitSeasonRenewalOfferAsync("sea_1", "sro_1", new SeasonRenewalCommitRequest
+            {
+                CommitActionId = "commit-1", OrderRef = "order-1", BookingRef = "order-1", PlanActivationId = "pa_1",
+            }),
+            client => client.PerformanceGroups.BookHoldAsync("pg_1", "pgh_1",
+                new PerformanceGroupBookRequest { BookActionId = "book-1", BookingRef = "order-1" }),
+        };
+        foreach (var call in calls)
+        {
+            var script = Play(Lost, new Answer(503, "{\"error\":\"temporarily_unavailable\"}"), new Answer(200, "{}"));
+
+            await call(script.Client);
+
+            Assert.Equal(3, script.Sent.Count);
+            Assert.Single(script.Sent.Distinct());
+        }
+    }
 }

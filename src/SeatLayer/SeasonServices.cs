@@ -846,6 +846,15 @@ public sealed class SeasonsService
     private static string Path(string seasonKey, string suffix = "")
         => $"/v1/seasons/{SeatLayerClient.Escape(seasonKey)}{suffix}";
 
+    /// <summary>For a change that its action id names: the API makes it once however often it arrives.</summary>
+    private async Task<IReadOnlyDictionary<string, object?>> PostSafeToRepeatAsync(
+        string path, object body, CancellationToken cancellationToken)
+    {
+        var (result, _) = await _client.PostSafeToRepeatAsync(path, body, null, cancellationToken)
+            .ConfigureAwait(false);
+        return result;
+    }
+
     private static Dictionary<string, object?> Selection(SeasonSelectionRequest request)
         => Body.Of(
             ("eventKeys", request.EventKeys?.ToList()),
@@ -1098,14 +1107,16 @@ public sealed class SeasonsService
             null,
             cancellationToken);
 
-    /// <summary>Confirms external payment for a Season hold.</summary>
+    /// <summary>
+    /// Confirms external payment for a Season hold. <c>BookActionId</c> names the booking, so the SDK
+    /// sends it again after a lost answer: it is made once.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> BookSeasonHoldAsync(
         string seasonKey, string operationId, SeasonBookHoldRequest request,
         CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => PostSafeToRepeatAsync(
             Path(seasonKey, $"/holds/{SeatLayerClient.Escape(operationId)}/book"),
             Body.Of(("bookActionId", request.BookActionId), ("bookingRef", request.BookingRef)),
-            null,
             cancellationToken);
 
     /// <summary>Retrieves a Season booking operation.</summary>
@@ -1116,18 +1127,20 @@ public sealed class SeasonsService
             null,
             cancellationToken);
 
-    /// <summary>Cancels a Season booking and preserves or releases its renewable right.</summary>
+    /// <summary>
+    /// Cancels a Season booking and preserves or releases its renewable right. <c>CancelActionId</c>
+    /// names the cancel, so the SDK sends it again after a lost answer.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> CancelSeasonBookingAsync(
         string seasonKey, string actionId, SeasonCancelBookingRequest request,
         CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => PostSafeToRepeatAsync(
             Path(seasonKey, $"/bookings/{SeatLayerClient.Escape(actionId)}/cancel"),
             Body.Of(
                 ("cancelActionId", request.CancelActionId),
                 ("bookingRef", request.BookingRef),
                 ("planActivationId", request.PlanActivationId),
                 ("rightDisposition", request.RightDisposition)),
-            null,
             cancellationToken);
 
     /// <summary>Discovers and validates retained hold, booking, cancellation, and webhook evidence.</summary>
@@ -1223,18 +1236,20 @@ public sealed class SeasonsService
             null,
             cancellationToken);
 
-    /// <summary>Commits an accepted renewal using stable external references.</summary>
+    /// <summary>
+    /// Commits an accepted renewal using stable external references. <c>CommitActionId</c> names the
+    /// renewal, so the SDK sends it again after a lost answer: it is made once.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> CommitSeasonRenewalOfferAsync(
         string seasonKey, string offerId, SeasonRenewalCommitRequest request,
         CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => PostSafeToRepeatAsync(
             Path(seasonKey, $"/renewal-offers/{SeatLayerClient.Escape(offerId)}/commit"),
             Body.Of(
                 ("commitActionId", request.CommitActionId),
                 ("orderRef", request.OrderRef),
                 ("bookingRef", request.BookingRef),
                 ("planActivationId", request.PlanActivationId)),
-            null,
             cancellationToken);
 
     /// <summary>Declines a renewal offer and releases its seats at once.</summary>

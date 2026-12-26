@@ -526,6 +526,7 @@ you set yourself is never passed.
 | The 49 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
 | `Inventory.HoldAsync`, `Inventory.HoldBestAvailableAsync` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `ReplaceHoldId` is sent once |
 | `Inventory.BookAsync`, `Inventory.BookLabelsAsync`, `Inventory.BoxOfficeBookAsync` | Sent again: one booking reference books each seat once |
+| `Seasons.BookSeasonHoldAsync`, `PerformanceGroups.BookHoldAsync`, `Seasons.CommitSeasonRenewalOfferAsync`, `Seasons.CancelSeasonBookingAsync` | Sent again: your action id names the booking, the renewal or the cancel, so it is made once |
 | `Inventory.ReleaseAsync` | Sent again |
 | Every other change, and `SendAsync` with a change | Sent once |
 
@@ -536,7 +537,8 @@ refused) and after a 429, because the API did nothing in both cases.
 and `Code`, or a `SeatLayerConnectionException` when there was no usable answer. After a
 `SeatLayerConnectionException` or a 5xx the change may still have been made. For the 49 changes the
 error has `IdempotencyKey`: send the same call with that key to finish it. For a booking send the
-same booking reference again. For any other change, read the state first.
+same booking reference again, and for a season or run booking the same action id too. For any other
+change, read the state first.
 
 **Exact header replay.** Forty-nine mutations use it:
 
