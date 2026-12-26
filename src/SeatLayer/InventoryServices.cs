@@ -605,6 +605,13 @@ public sealed class DesignerOwnId
     public string? Name { get; set; }
 }
 
+/// <summary>Who a designer session is for, by your own id.</summary>
+public sealed class DesignerPerson
+{
+    /// <summary>Your own id for the person, never a name or an email address.</summary>
+    public required string ExternalRef { get; set; }
+}
+
 /// <summary>Full authority and feature request for a designer session.</summary>
 public sealed class DesignerSessionRequest
 {
@@ -619,6 +626,9 @@ public sealed class DesignerSessionRequest
 
     /// <summary>Chart to open, by your own id in the workspace.</summary>
     public DesignerOwnId? Chart { get; set; }
+
+    /// <summary>Who the session is for. Copilot shows only with it.</summary>
+    public DesignerPerson? Person { get; set; }
 
     /// <summary>Exact browser origin allowed to consume the token.</summary>
     public required string AllowedOrigin { get; set; }
@@ -763,6 +773,7 @@ public sealed class SessionsService
             Body.Of(
                 ("workspaceId", request.WorkspaceId), ("workspace", request.Workspace),
                 ("chartId", request.ChartId), ("chart", request.Chart),
+                ("person", request.Person),
                 ("allowedOrigin", request.AllowedOrigin), ("authority", request.Authority),
                 ("canPublish", request.CanPublish), ("mode", request.Mode),
                 ("safeModeOptions", request.SafeModeOptions), ("features", request.Features),

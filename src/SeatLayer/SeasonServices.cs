@@ -284,6 +284,13 @@ public sealed class SeasonHolderImportRow
     /// <summary>Seats retained by the holder.</summary>
     public required IEnumerable<string> Labels { get; set; }
 
+    /// <summary>
+    /// The number of guests of each table among the labels, by label. A table sold for a number of
+    /// guests needs it. Left out when null.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, int>? Guests { get; set; }
+
     /// <summary>Existing booking reference, when one exists.</summary>
     public string? ExistingBookingRef { get; set; }
 
@@ -643,6 +650,16 @@ public sealed class SeasonStandingAreasRequest
 {
     /// <summary>The areas the Season sells. An area left out stays with single tickets.</summary>
     public required IEnumerable<SeasonStandingArea> Areas { get; set; }
+
+    /// <summary>Optional key for exact server response replay.</summary>
+    public string? IdempotencyKey { get; set; }
+}
+
+/// <summary>Replaces the categories whose whole tables a Season sells.</summary>
+public sealed class SeasonTablesRequest
+{
+    /// <summary>The categories. An empty list keeps every whole table for single tickets.</summary>
+    public required IEnumerable<string> CategoryKeys { get; set; }
 
     /// <summary>Optional key for exact server response replay.</summary>
     public string? IdempotencyKey { get; set; }
@@ -1556,6 +1573,24 @@ public sealed class SeasonsService
             HttpMethod.Put,
             Path(seasonKey, "/standing-areas"),
             Body.Of(("areas", request.Areas.ToList())),
+            request.IdempotencyKey,
+            cancellationToken);
+
+    /// <summary>Lists the floor plan's whole tables by category and which of them the Season sells.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ListSeasonTablesAsync(
+        string seasonKey, CancellationToken cancellationToken = default)
+        => _client.GetAsync(Path(seasonKey, "/tables"), null, cancellationToken);
+
+    /// <summary>
+    /// Chooses the categories whose whole tables a Season sells, with header replay.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> ReplaceSeasonTablesAsync(
+        string seasonKey, SeasonTablesRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.MutationWithHeaderReplayAsync(
+            HttpMethod.Put,
+            Path(seasonKey, "/tables"),
+            Body.Of(("categoryKeys", request.CategoryKeys.ToList())),
             request.IdempotencyKey,
             cancellationToken);
 

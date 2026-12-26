@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.0 (unreleased)
+## 0.13.0 (2026-12-26)
 
 - Stronger when the API is slow or away for a moment. A call is sent up to five times (was three),
   about 0.5, 1, 2 and 4 seconds apart (was much closer), so an outage of a few seconds no longer
@@ -24,8 +24,11 @@
   reference had booked.
 - New: `Seasons.ListSeasonStandingAreasAsync` and `Seasons.ReplaceSeasonStandingAreasAsync` choose
   the standing areas a season sells, and how many places in each.
+- New: `Seasons.ListSeasonTablesAsync` and `Seasons.ReplaceSeasonTablesAsync` choose the categories
+  whose whole tables a season sells. A holder import row takes the guests of each table.
 - New: `Sessions.CreateDesignerSessionAsync` takes `Workspace` and `Chart`: your own ids for the
-  workspace and the chart. The first call with a new id makes them.
+  workspace and the chart. The first call with a new id makes them. `Person` says who the session is
+  for, by your own id.
 
 ## 0.12.0 (2026-12-25)
 

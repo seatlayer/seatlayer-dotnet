@@ -854,6 +854,7 @@ public class ClientTests
         {
             Workspace = new DesignerOwnId { ExternalRef = "club_42", Name = "City Rovers" },
             Chart = new DesignerOwnId { ExternalRef = "main-ground" },
+            Person = new DesignerPerson { ExternalRef = "user_42" },
             AllowedOrigin = "https://designer.example",
         });
 
@@ -863,6 +864,8 @@ public class ClientTests
             body.RootElement.GetProperty("workspace").GetRawText());
         Assert.Equal(
             "{\"externalRef\":\"main-ground\"}", body.RootElement.GetProperty("chart").GetRawText());
+        Assert.Equal(
+            "{\"externalRef\":\"user_42\"}", body.RootElement.GetProperty("person").GetRawText());
         Assert.False(body.RootElement.TryGetProperty("workspaceId", out _));
         Assert.False(body.RootElement.TryGetProperty("chartId", out _));
     }
