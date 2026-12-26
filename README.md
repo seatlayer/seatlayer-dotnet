@@ -42,7 +42,7 @@ dotnet add package SeatLayer
 Or pin it in your project file:
 
 ```xml
-<PackageReference Include="SeatLayer" Version="0.12.0" />
+<PackageReference Include="SeatLayer" Version="0.13.0" />
 ```
 
 `SeatLayer` is published on NuGet. Requires .NET 8 or newer. **No package dependencies**: `HttpClient`, `System.Text.Json` and
@@ -109,7 +109,7 @@ new SeatLayerClient(secretKey, new SeatLayerClientOptions { HttpClient = factory
 
 ## Season tickets (Fixed Renewable Seasons)
 
-`client.Seasons` has all 90 season operations: seasons and their packages, dates and package prices
+`client.Seasons` has all 92 season operations: seasons and their packages, dates and package prices
 (per price type, set with `SeasonPackagePrice.PriceTypeKey`: `adult`, `child`, `concession`,
 `senior` or `student`), sales windows, checkout tests, buyer sessions and booking, holder imports
 and the holder list, season orders, renewals (offers, quotes, intents, checkouts and hosted renewal
@@ -144,7 +144,7 @@ var created = await client.Seasons.CreateSeasonAsync(new SeasonCreateRequest
 
 A `202` answer means the work was accepted and is still running: keep the returned operation id and
 poll `RetrieveSeasonLifecycleAsync` until it finishes. Bookings, cancellations and renewal commits
-are sent once and never retried by the SDK, so give each one your own stable id; sending the same
+are sent once by the SDK, so give each one your own stable id; sending the same
 id again is safe. A buyer session is sent once too, and repeating it is not safe: if its answer is
 lost, revoke what was created and create one new session.
 
@@ -510,8 +510,37 @@ support requests.
 
 ## Reliability
 
-**Retries.** Reads (`GET`/`HEAD`) retry 429, 408 and 5xx with exponential backoff and full jitter;
-`Retry-After` wins when the server sends it. 49 mutations use exact header replay:
+**When the API is slow or away.** The SDK sends a call again after a dropped connection, a time-out,
+and a 408, 429 or 5xx answer. By default it sends it up to five times and waits about 0.5, 1, 2 and
+4 seconds in between, or as long as `Retry-After` says (up to 60 seconds after a 429, up to 10 after
+other answers). The first try of a read gets 5 seconds, because a server that is just starting can
+keep one request waiting while it answers the next one at once. Every other try gets `Timeout`, and
+the whole call `TotalTimeout`. Only the wait a 429 asks for may go past the default total; a total
+you set yourself is never passed.
+
+**What is safe to send again.**
+
+| Call | After a lost answer or a 5xx |
+| --- | --- |
+| Reads | Sent again |
+| The 50 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
+| `Inventory.HoldAsync`, `Inventory.HoldBestAvailableAsync` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `ReplaceHoldId` is sent once |
+| `Inventory.BookAsync`, `Inventory.BookLabelsAsync`, `Inventory.BoxOfficeBookAsync` | Sent again: one booking reference books each seat once |
+| `Seasons.BookSeasonHoldAsync`, `PerformanceGroups.BookHoldAsync`, `Seasons.CommitSeasonRenewalOfferAsync`, `Seasons.CancelSeasonBookingAsync` | Sent again: your action id names the booking, the renewal or the cancel, so it is made once |
+| `Inventory.ReleaseAsync` | Sent again |
+| Every other change, and `SendAsync` with a change | Sent once |
+
+A change that is sent once still goes out again when it never reached the API (the connection was
+refused) and after a 429, because the API did nothing in both cases.
+
+**When every try fails.** You get the last failure: a `SeatLayerException` with the API's `Status`
+and `Code`, or a `SeatLayerConnectionException` when there was no usable answer. After a
+`SeatLayerConnectionException` or a 5xx the change may still have been made. For the 50 changes the
+error has `IdempotencyKey`: send the same call with that key to finish it. For a booking send the
+same booking reference again, and for a season or run booking the same action id too. For any other
+change, read the state first.
+
+**Exact header replay.** Fifty mutations use it:
 
 - `Charts.CreateAsync`, `Charts.CopyAsync`, `Templates.InstantiateTemplateAsync`,
   `Events.CreateAsync`, `Workspaces.CreateAsync`, `PerformanceGroups.CreateAsync`
@@ -521,10 +550,11 @@ support requests.
   `CreateSeasonHolderImportFromSeasonAsync`, `CreateSeasonPerformancesAsync`,
   `AttachSeasonPerformancesAsync`, `DeleteSeasonPerformanceAsync`, `UpdateSeasonPlanAsync`,
   `DeleteSeasonPlanAsync`, `PublishSeasonAsync`, `CreateSeasonCheckoutTestAsync`,
-  `ReplaceSeasonPackagePricesAsync`, `AttachSeasonPlanPerformanceAsync`,
-  `DeleteSeasonPlanPerformanceAsync`, `MarkSeasonPerformancePastAsync`, `RefundSeasonOrderAsync`,
-  `CancelSeasonOrderAsync`, `CancelSeasonOrderDateAsync`, `RefundSeasonPerformanceAsync`,
-  `CreateSeasonRenewalCheckoutAsync`, `SetAsideSeasonBlockAsync`, `ReleaseSeasonBlockAsync`, and `ReleaseSeasonLapsedOffersAsync`
+  `ReplaceSeasonPackagePricesAsync`, `ReplaceSeasonStandingAreasAsync`,
+  `AttachSeasonPlanPerformanceAsync`, `DeleteSeasonPlanPerformanceAsync`,
+  `MarkSeasonPerformancePastAsync`, `RefundSeasonOrderAsync`, `CancelSeasonOrderAsync`,
+  `CancelSeasonOrderDateAsync`, `RefundSeasonPerformanceAsync`, `CreateSeasonRenewalCheckoutAsync`,
+  `SetAsideSeasonBlockAsync`, `ReleaseSeasonBlockAsync`, and `ReleaseSeasonLapsedOffersAsync`
 - `Holders.UpdateHolderAsync`, `Holders.CreateHolderTransferAsync`,
   `Holders.CreateHolderReturnAsync`, `Holders.CreateHolderRenewalCheckoutAsync`,
   `Orders.RefundEventOrderAsync`, and `Orders.CancelEventOrderAsync`
@@ -534,29 +564,26 @@ support requests.
   `Guests.SendEventGuestLinksAsync`, `Guests.RemindEventGuestsAsync`, and
   `Guests.GiveEventGuestsToPartnerAsync`
 
-Other 4xx responses are never retried. A cancelled `CancellationToken` stops the loop immediately
-rather than being treated as a transient fault.
+They carry an `Idempotency-Key`, generated when you do not supply one and the same on every try.
 
-**Idempotency.** Those 49 replay-backed operations carry an `Idempotency-Key`, generated when you
-do not supply one and reused across attempts. All remaining SDK mutations are single-attempt. Some
-have a server-side domain idempotency contract, but the SDK does not retry them automatically. This
-includes inventory holds and bookings, show-once credential or secret creation, unsupported
-operations, and raw `SendAsync` mutations. Keep the booking reference in the booking body for
-reconciliation, but handle an unknown network outcome explicitly instead of automatically
-repeating the sale.
+A cancelled `CancellationToken` stops the call and its waits immediately, and is not treated as a
+transient fault. An `HttpClient` you supply keeps its own `Timeout` for one try; `TotalTimeout`
+still ends the whole call.
 
 ```csharp
 new SeatLayerClient(secretKey, new SeatLayerClientOptions
 {
-    MaxRetries = 3,                       // total attempts
-    Timeout = TimeSpan.FromSeconds(30),   // per attempt
+    MaxRetries = 5,                           // the most times one call is sent; 1 turns repeats off
+    Timeout = TimeSpan.FromSeconds(30),       // one try
+    TotalTimeout = TimeSpan.FromSeconds(60),  // the whole call, with every try and wait
 });
 ```
 
 ## Escape hatch
 
-For surface this SDK does not wrap yet, `SendAsync` keeps auth and error mapping. Raw reads retain
-the read retry policy; raw mutations are always single-attempt because their replay contract is unknown:
+For surface this SDK does not wrap yet, `SendAsync` keeps auth and error mapping. Raw reads are
+sent again like any read. Raw changes are sent once, because the SDK cannot know that an unknown
+operation is safe to repeat:
 
 ```csharp
 await client.SendAsync(HttpMethod.Post, "/v1/events/ev_1/some-new-route",
@@ -586,7 +613,7 @@ payment gateway, sales readiness and state, the booking fee, and discount codes.
 | `Webhooks` | `ListAsync` `CreateAsync` `UpdateAsync` `DeleteAsync` `ListDeliveriesAsync` `SendTestAsync` `RotateSecretAsync` `ReplayDeliveryAsync` |
 | `Workspaces` | `ListAsync` `CreateAsync` `RetrieveAsync` `UpdateAsync` `UpdateDefaultRegionAsync` |
 | `PerformanceGroups` | `ListAsync` `CreateAsync` `RetrieveAsync` `DeleteAsync` `ActivateAsync` `CloseAsync` `RetrieveLifecycleAsync` `CreateBuyerAccessSessionAsync` `ListBuyerAccessSessionsAsync` `RevokeBuyerAccessSessionAsync` `RetrieveHoldAsync` `BookHoldAsync` `RetrieveBookingAsync` `UpdateAsync` |
-| `Seasons` | 90 operations for catalogue and Plan lifecycle, performances and package prices, publishing and checkout tests, sales windows, buyer access and booking, holder imports, holders and Season orders, renewals and hosted renewal links, occurrence amendments, returns and reclaims, bulk refunds and jobs, reports and CSV exports, audit, outbox, and support export |
+| `Seasons` | 92 operations for catalogue and Plan lifecycle, performances and package prices, standing areas, publishing and checkout tests, sales windows, buyer access and booking, holder imports, holders and Season orders, renewals and hosted renewal links, occurrence amendments, returns and reclaims, bulk refunds and jobs, reports and CSV exports, audit, outbox, and support export |
 
 The client itself has `RetrieveMeAsync`, which checks the key and reads what it belongs to, and
 `ReadyAsync`.
@@ -642,7 +669,7 @@ Stripe, PayPal and Square, straight into your own account.
 
 ### How do I sell season tickets and renewals through an API?
 
-The season API is in this SDK: `client.Seasons` has all 90 season operations. You create a season
+The season API is in this SDK: `client.Seasons` has all 92 season operations. You create a season
 from its dates with `CreateSeasonAsync`, the buyer chooses one seat in the browser `SeasonPicker`
 and the season hold takes it on every date at once, and your server books it with
 `BookSeasonHoldAsync`; for the next season, `CreateSeasonRenewalOffersAsync` offers each holder the

@@ -627,6 +627,27 @@ public sealed class SeasonPackagePrice
     public required long UnitPrice { get; set; }
 }
 
+/// <summary>One standing area a Season sells.</summary>
+public sealed class SeasonStandingArea
+{
+    /// <summary>The area's id on the floor plan, from the list of standing areas.</summary>
+    public required string AreaId { get; set; }
+
+    /// <summary>The most places the Season may sell here. Leave it out for no limit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxPlaces { get; set; }
+}
+
+/// <summary>Replaces the standing areas a Season sells.</summary>
+public sealed class SeasonStandingAreasRequest
+{
+    /// <summary>The areas the Season sells. An area left out stays with single tickets.</summary>
+    public required IEnumerable<SeasonStandingArea> Areas { get; set; }
+
+    /// <summary>Optional key for exact server response replay.</summary>
+    public string? IdempotencyKey { get; set; }
+}
+
 /// <summary>Replaces a package price table.</summary>
 public sealed class SeasonPackagePricesRequest
 {
@@ -845,6 +866,15 @@ public sealed class SeasonsService
 
     private static string Path(string seasonKey, string suffix = "")
         => $"/v1/seasons/{SeatLayerClient.Escape(seasonKey)}{suffix}";
+
+    /// <summary>For a change that its action id names: the API makes it once however often it arrives.</summary>
+    private async Task<IReadOnlyDictionary<string, object?>> PostSafeToRepeatAsync(
+        string path, object body, CancellationToken cancellationToken)
+    {
+        var (result, _) = await _client.PostSafeToRepeatAsync(path, body, null, cancellationToken)
+            .ConfigureAwait(false);
+        return result;
+    }
 
     private static Dictionary<string, object?> Selection(SeasonSelectionRequest request)
         => Body.Of(
@@ -1098,14 +1128,16 @@ public sealed class SeasonsService
             null,
             cancellationToken);
 
-    /// <summary>Confirms external payment for a Season hold.</summary>
+    /// <summary>
+    /// Confirms external payment for a Season hold. <c>BookActionId</c> names the booking, so the SDK
+    /// sends it again after a lost answer: it is made once.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> BookSeasonHoldAsync(
         string seasonKey, string operationId, SeasonBookHoldRequest request,
         CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => PostSafeToRepeatAsync(
             Path(seasonKey, $"/holds/{SeatLayerClient.Escape(operationId)}/book"),
             Body.Of(("bookActionId", request.BookActionId), ("bookingRef", request.BookingRef)),
-            null,
             cancellationToken);
 
     /// <summary>Retrieves a Season booking operation.</summary>
@@ -1116,18 +1148,20 @@ public sealed class SeasonsService
             null,
             cancellationToken);
 
-    /// <summary>Cancels a Season booking and preserves or releases its renewable right.</summary>
+    /// <summary>
+    /// Cancels a Season booking and preserves or releases its renewable right. <c>CancelActionId</c>
+    /// names the cancel, so the SDK sends it again after a lost answer.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> CancelSeasonBookingAsync(
         string seasonKey, string actionId, SeasonCancelBookingRequest request,
         CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => PostSafeToRepeatAsync(
             Path(seasonKey, $"/bookings/{SeatLayerClient.Escape(actionId)}/cancel"),
             Body.Of(
                 ("cancelActionId", request.CancelActionId),
                 ("bookingRef", request.BookingRef),
                 ("planActivationId", request.PlanActivationId),
                 ("rightDisposition", request.RightDisposition)),
-            null,
             cancellationToken);
 
     /// <summary>Discovers and validates retained hold, booking, cancellation, and webhook evidence.</summary>
@@ -1223,18 +1257,20 @@ public sealed class SeasonsService
             null,
             cancellationToken);
 
-    /// <summary>Commits an accepted renewal using stable external references.</summary>
+    /// <summary>
+    /// Commits an accepted renewal using stable external references. <c>CommitActionId</c> names the
+    /// renewal, so the SDK sends it again after a lost answer: it is made once.
+    /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> CommitSeasonRenewalOfferAsync(
         string seasonKey, string offerId, SeasonRenewalCommitRequest request,
         CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => PostSafeToRepeatAsync(
             Path(seasonKey, $"/renewal-offers/{SeatLayerClient.Escape(offerId)}/commit"),
             Body.Of(
                 ("commitActionId", request.CommitActionId),
                 ("orderRef", request.OrderRef),
                 ("bookingRef", request.BookingRef),
                 ("planActivationId", request.PlanActivationId)),
-            null,
             cancellationToken);
 
     /// <summary>Declines a renewal offer and releases its seats at once.</summary>
@@ -1504,6 +1540,25 @@ public sealed class SeasonsService
             request.IdempotencyKey,
             cancellationToken);
 
+    /// <summary>Lists the floor plan's standing areas and which of them the Season sells.</summary>
+    public Task<IReadOnlyDictionary<string, object?>> ListSeasonStandingAreasAsync(
+        string seasonKey, CancellationToken cancellationToken = default)
+        => _client.GetAsync(Path(seasonKey, "/standing-areas"), null, cancellationToken);
+
+    /// <summary>
+    /// Chooses the standing areas a Season sells, with header replay. An area left out stops
+    /// selling for the Season; places already sold stay sold.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>> ReplaceSeasonStandingAreasAsync(
+        string seasonKey, SeasonStandingAreasRequest request,
+        CancellationToken cancellationToken = default)
+        => _client.MutationWithHeaderReplayAsync(
+            HttpMethod.Put,
+            Path(seasonKey, "/standing-areas"),
+            Body.Of(("areas", request.Areas.ToList())),
+            request.IdempotencyKey,
+            cancellationToken);
+
     /// <summary>
     /// Lists every package price table for a Season. Each price carries its <c>priceTypeKey</c>
     /// and <c>priceTypeLabel</c>.
@@ -1673,7 +1728,7 @@ public sealed class SeasonsService
             Path(seasonKey, "/renewal-hosted"), request?.ToQuery(), cancellationToken);
 
     /// <summary>
-    /// Makes a new renewal link for one holder; the old link stops working. Never retried: the
+    /// Makes a new renewal link for one holder; the old link stops working. Sent once: the
     /// new link is revealed once.
     /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> RotateSeasonRenewalOfferLinkAsync(

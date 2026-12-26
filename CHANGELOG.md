@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.13.0 (unreleased)
+
+- Stronger when the API is slow or away for a moment. A call is sent up to five times (was three),
+  about 0.5, 1, 2 and 4 seconds apart (was much closer), so an outage of a few seconds no longer
+  reaches your code.
+- The first try of a read gets 5 seconds, then a second one goes out.
+- `Inventory.HoldAsync`, `Inventory.HoldBestAvailableAsync`, `Inventory.BookAsync`,
+  `Inventory.BookLabelsAsync`, `Inventory.BoxOfficeBookAsync` and `Inventory.ReleaseAsync` are sent
+  again after a lost answer or a 5xx. A hold carries a key of its own and a booking its booking
+  reference, so nothing is held or booked twice.
+- So are `Seasons.BookSeasonHoldAsync`, `PerformanceGroups.BookHoldAsync`,
+  `Seasons.CommitSeasonRenewalOfferAsync` and `Seasons.CancelSeasonBookingAsync`: your action id
+  names each of them, so it is made once.
+- Every other change is sent again when it never reached the API, and after a 429.
+- A refund, or another change with an `Idempotency-Key`, whose first try is still running now waits
+  for that answer instead of failing with `idempotency_in_progress`. An answer that says
+  `retryable: false` is no longer sent again.
+- New: `TotalTimeout`, the time limit of the whole call. Default 60 seconds.
+- New: `IdempotencyKey` on `SeatLayerException` and `SeatLayerConnectionException`, to finish a
+  failed change later with the same key.
+- New: `alreadyBooked` on a booking's answer names the seats an earlier call with the same booking
+  reference had booked.
+- New: `Seasons.ListSeasonStandingAreasAsync` and `Seasons.ReplaceSeasonStandingAreasAsync` choose
+  the standing areas a season sells, and how many places in each.
+- New: `Sessions.CreateDesignerSessionAsync` takes `Workspace` and `Chart`: your own ids for the
+  workspace and the chart. The first call with a new id makes them.
+
 ## 0.12.0 (2026-12-25)
 
 - New: `Inventory.HoldBestAvailableAsync`, `Inventory.BookBestAvailableAsync` and

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace SeatLayer;
 
 /// <summary>Asks SeatLayer to choose the objects.</summary>
@@ -234,6 +236,43 @@ public sealed class InventoryService
     private static string Path(string eventKey, string suffix)
         => $"/v1/events/{SeatLayerClient.Escape(eventKey)}{suffix}";
 
+    /// <summary>
+    /// Every hold carries a key of its own in the body, so a repeat of a try that already held
+    /// the objects answers with that hold.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, object?>> SendHoldAsync(
+        string path, Dictionary<string, object?> body, string? idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        body["idempotencyKey"] = Guid.NewGuid().ToString();
+        var (result, _) = await _client.PostSafeToRepeatAsync(path, body, idempotencyKey, cancellationToken)
+            .ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>
+    /// A booking is made once per booking reference, however often it arrives. When a try
+    /// before this answer already made it, <c>booked</c> still names its objects.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, object?>> SendBookingAsync(
+        string path, Dictionary<string, object?> body, string? idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        var (result, isRepeated) = await _client.PostSafeToRepeatAsync(
+            path, body, idempotencyKey, cancellationToken).ConfigureAwait(false);
+        if (!isRepeated || !result.TryGetValue("alreadyBooked", out var value)
+            || value is not IEnumerable<object?> alreadyBooked)
+        {
+            return result;
+        }
+
+        var booked = result.TryGetValue("booked", out var list) ? list as IEnumerable<object?> : null;
+        return new Dictionary<string, object?>(result)
+        {
+            ["booked"] = (booked ?? Array.Empty<object?>()).Concat(alreadyBooked).ToList(),
+        };
+    }
+
     /// <summary>Reserves the named objects.</summary>
     public Task<IReadOnlyDictionary<string, object?>> HoldAsync(
         string eventKey,
@@ -244,7 +283,7 @@ public sealed class InventoryService
         IEnumerable<string>? channelIds = null,
         bool? ignoreChannelRestrictions = null,
         string? reason = null)
-        => _client.PostAsync(
+        => SendHoldAsync(
             Path(eventKey, "/hold"),
             Body.Of(
                 ("labels", labels.ToList()), ("ttlMs", ttlMs),
@@ -256,18 +295,21 @@ public sealed class InventoryService
     /// <summary>Reserves labels or tier/quantity-aware selections.</summary>
     public Task<IReadOnlyDictionary<string, object?>> HoldAsync(
         string eventKey, HoldRequest request, CancellationToken cancellationToken = default)
-        => _client.PostAsync(
-            Path(eventKey, "/hold"),
-            Body.Of(
-                ("labels", request.Labels?.ToList()),
-                ("selections", request.Selections?.ToList()),
-                ("ttlMs", request.TtlMs),
-                ("replaceHoldId", request.ReplaceHoldId),
-                ("channelIds", request.ChannelIds?.ToList()),
-                ("ignoreChannelRestrictions", request.IgnoreChannelRestrictions),
-                ("reason", request.Reason)),
-            request.IdempotencyKey,
-            cancellationToken);
+    {
+        var path = Path(eventKey, "/hold");
+        var body = Body.Of(
+            ("labels", request.Labels?.ToList()),
+            ("selections", request.Selections?.ToList()),
+            ("ttlMs", request.TtlMs),
+            ("replaceHoldId", request.ReplaceHoldId),
+            ("channelIds", request.ChannelIds?.ToList()),
+            ("ignoreChannelRestrictions", request.IgnoreChannelRestrictions),
+            ("reason", request.Reason));
+        // The API cannot recognise a repeated replacement: the first one ended the old hold.
+        return request.ReplaceHoldId is null
+            ? SendHoldAsync(path, body, request.IdempotencyKey, cancellationToken)
+            : _client.PostAsync(path, body, request.IdempotencyKey, cancellationToken);
+    }
 
     /// <summary>
     /// Picks the best free objects and holds them.
@@ -278,7 +320,7 @@ public sealed class InventoryService
     /// </remarks>
     public Task<IReadOnlyDictionary<string, object?>> HoldBestAvailableAsync(
         string eventKey, BestAvailableRequest request, CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => SendHoldAsync(
             Path(eventKey, "/best-available"),
             Body.Of(
                 ("qty", request.Qty), ("categoryKey", request.CategoryKey),
@@ -353,14 +395,21 @@ public sealed class InventoryService
             Path(eventKey, $"/holds/{SeatLayerClient.Escape(holdId)}"), null, cancellationToken);
 
     /// <summary>Frees held objects before the TTL expires.</summary>
-    public Task<IReadOnlyDictionary<string, object?>> ReleaseAsync(
+    /// <remarks>
+    /// Releasing the same hold again changes nothing. After a try whose answer got lost,
+    /// <c>released</c> can be empty.
+    /// </remarks>
+    public async Task<IReadOnlyDictionary<string, object?>> ReleaseAsync(
         string eventKey, IEnumerable<string> labels, string holdId,
         CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+    {
+        var (result, _) = await _client.PostSafeToRepeatAsync(
             Path(eventKey, "/release"),
             Body.Of(("labels", labels.ToList()), ("holdId", holdId)),
             null,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+        return result;
+    }
 
     /// <summary>Books a previously held selection.</summary>
     public Task<IReadOnlyDictionary<string, object?>> BookAsync(
@@ -369,7 +418,7 @@ public sealed class InventoryService
         IEnumerable<string>? channelIds = null,
         bool? ignoreChannelRestrictions = null,
         string? reason = null)
-        => _client.PostAsync(
+        => SendBookingAsync(
             Path(eventKey, "/book"),
             Body.Of(
                 ("holdId", holdId), ("bookingRef", NormalizeBookingRef(bookingRef)),
@@ -381,7 +430,7 @@ public sealed class InventoryService
     /// <summary>Books a hold, labels, or both using the complete public request.</summary>
     public Task<IReadOnlyDictionary<string, object?>> BookAsync(
         string eventKey, BookRequest request, CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => SendBookingAsync(
             Path(eventKey, "/book"),
             Body.Of(
                 ("holdId", request.HoldId), ("labels", request.Labels?.ToList()),
@@ -399,7 +448,7 @@ public sealed class InventoryService
         IEnumerable<string>? channelIds = null,
         bool? ignoreChannelRestrictions = null,
         string? reason = null)
-        => _client.PostAsync(
+        => SendBookingAsync(
             Path(eventKey, "/book"),
             Body.Of(
                 ("labels", labels.ToList()), ("bookingRef", NormalizeBookingRef(bookingRef)),
@@ -412,7 +461,7 @@ public sealed class InventoryService
     public Task<IReadOnlyDictionary<string, object?>> BoxOfficeBookAsync(
         string eventKey, IEnumerable<string> labels, string bookingRef,
         string? idempotencyKey = null, CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+        => SendBookingAsync(
             Path(eventKey, "/box-book"),
             Body.Of(("labels", labels.ToList()), ("bookingRef", NormalizeBookingRef(bookingRef))),
             idempotencyKey,
@@ -543,14 +592,33 @@ public sealed class InventoryService
     }
 }
 
+/// <summary>
+/// A workspace or a chart named by your own id. It is made when there is none yet.
+/// </summary>
+public sealed class DesignerOwnId
+{
+    /// <summary>Your own id for it.</summary>
+    public required string ExternalRef { get; set; }
+
+    /// <summary>Its name when it is made. Left out: <c>ExternalRef</c>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Name { get; set; }
+}
+
 /// <summary>Full authority and feature request for a designer session.</summary>
 public sealed class DesignerSessionRequest
 {
-    /// <summary>Workspace containing the chart.</summary>
-    public required string WorkspaceId { get; set; }
+    /// <summary>Workspace containing the chart, by SeatLayer's id. Set this or <see cref="Workspace"/>.</summary>
+    public string? WorkspaceId { get; set; }
 
-    /// <summary>Chart to open.</summary>
-    public required string ChartId { get; set; }
+    /// <summary>Workspace containing the chart, by your own id.</summary>
+    public DesignerOwnId? Workspace { get; set; }
+
+    /// <summary>Chart to open, by SeatLayer's id. Set this or <see cref="Chart"/>.</summary>
+    public string? ChartId { get; set; }
+
+    /// <summary>Chart to open, by your own id in the workspace.</summary>
+    public DesignerOwnId? Chart { get; set; }
 
     /// <summary>Exact browser origin allowed to consume the token.</summary>
     public required string AllowedOrigin { get; set; }
@@ -693,7 +761,8 @@ public sealed class SessionsService
         => _client.PostAsync(
             "/v1/designer/sessions",
             Body.Of(
-                ("workspaceId", request.WorkspaceId), ("chartId", request.ChartId),
+                ("workspaceId", request.WorkspaceId), ("workspace", request.Workspace),
+                ("chartId", request.ChartId), ("chart", request.Chart),
                 ("allowedOrigin", request.AllowedOrigin), ("authority", request.Authority),
                 ("canPublish", request.CanPublish), ("mode", request.Mode),
                 ("safeModeOptions", request.SafeModeOptions), ("features", request.Features),
