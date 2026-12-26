@@ -16,7 +16,10 @@ public class GuestsPricesOperationTests
         return (new SeatLayerClient("sk_test_abc", new SeatLayerClientOptions
         {
             HttpClient = new HttpClient(handler),
-        }), handler);
+        })
+        {
+            Sleep = (_, _) => Task.CompletedTask,
+        }, handler);
     }
 
     private static void AssertBody(string? expected, string? sent)

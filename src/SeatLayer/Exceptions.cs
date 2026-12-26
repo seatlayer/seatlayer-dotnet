@@ -38,6 +38,12 @@ public class SeatLayerException : Exception
     /// <summary>Correlation id from <c>X-Request-ID</c>. Quote it in support requests.</summary>
     public string? RequestId { get; }
 
+    /// <summary>
+    /// The key the failed call carried, when it was one the API replays. Send the same call
+    /// with this key to finish it: the API does it at most once.
+    /// </summary>
+    public string? IdempotencyKey { get; internal set; }
+
     internal static SeatLayerException FromResponse(
         int status,
         IReadOnlyDictionary<string, object?> body,
@@ -153,13 +159,22 @@ public sealed class SeatLayerRateLimitException : SeatLayerException
     public double RetryAfterSeconds { get; }
 }
 
-/// <summary>The request never got an answer: DNS, TLS, socket, or a cancelled token.</summary>
+/// <summary>
+/// The request got no usable answer: DNS, TLS, a dropped connection, or no answer in time. A
+/// change may still have been made.
+/// </summary>
 public sealed class SeatLayerConnectionException : Exception
 {
     internal SeatLayerConnectionException(string message, Exception? inner)
         : base(message, inner)
     {
     }
+
+    /// <summary>
+    /// The key the failed call carried, when it was one the API replays. Send the same call
+    /// with this key to finish it: the API does it at most once.
+    /// </summary>
+    public string? IdempotencyKey { get; internal init; }
 }
 
 /// <summary>The webhook delivery did not come from SeatLayer. Respond 401; do not process it.</summary>

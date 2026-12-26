@@ -23,7 +23,10 @@ public class SalesOperationTests
         {
             HttpClient = new HttpClient(handler),
             MaxRetries = maxRetries,
-        });
+        })
+        {
+            Sleep = (_, _) => Task.CompletedTask,
+        };
         return (client, handler);
     }
 
@@ -32,6 +35,9 @@ public class SalesOperationTests
 
     private static (HttpStatusCode, string, IDictionary<string, string>) Created(string body)
         => (HttpStatusCode.Created, body, new Dictionary<string, string>());
+
+    private static (HttpStatusCode, string, IDictionary<string, string>) Unavailable()
+        => (HttpStatusCode.ServiceUnavailable, "{\"error\":\"unavailable\"}", new Dictionary<string, string>());
 
     private static (HttpStatusCode, string, IDictionary<string, string>) RateLimited()
         => ((HttpStatusCode)429, "{\"error\":\"rate_limited\"}",
@@ -405,16 +411,16 @@ public class SalesOperationTests
     public async Task UnsupportedEventMutationsAreNeverRetried()
     {
         var (client, handler) = Build(
-            new[] { RateLimited(), RateLimited(), RateLimited() }, maxRetries: 3);
+            new[] { Unavailable(), Unavailable(), Unavailable() }, maxRetries: 3);
 
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Events.CreateEventDiscountCodeAsync("ev_1", new EventDiscountCodeCreateRequest
             {
                 Code = "EARLY10", Kind = "percent", Percent = 10,
             }));
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Events.ReplaceEventBookingFeeAsync("ev_1", 250));
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Orders.ResendEventOrderTicketsAsync("ev_1", "ord_1", "fan@example.com"));
 
         Assert.Equal(3, handler.Calls.Count);
@@ -439,11 +445,11 @@ public class SalesOperationTests
     public async Task HolderRenewalCheckoutReplaysWithOneGeneratedKeyButDeclineIsSentOnce()
     {
         var (client, handler) = Build(
-            new[] { RateLimited(), Created("{\"orderId\":\"ord_1\"}"), RateLimited() }, maxRetries: 3);
+            new[] { RateLimited(), Created("{\"orderId\":\"ord_1\"}"), Unavailable() }, maxRetries: 3);
 
         var result = await client.Holders.CreateHolderRenewalCheckoutAsync(
             "a/b", "offer_1", new SeasonRenewalCheckoutRequest { ReturnUrl = "https://tickets.example/r" });
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Holders.DeclineHolderRenewalOfferAsync("a/b", "offer_1", "Moving away"));
 
         Assert.Contains("orderId", result);

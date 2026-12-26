@@ -9,11 +9,20 @@ public sealed class SeatLayerClientOptions
     /// <summary>API base URL. Override for staging or a proxy.</summary>
     public string BaseUrl { get; set; } = SeatLayerClient.DefaultBaseUrl;
 
-    /// <summary>Total attempts, not extra attempts. Default 3.</summary>
-    public int MaxRetries { get; set; } = 3;
+    /// <summary>The most times one call is sent, the first time included. Default 5.</summary>
+    public int MaxRetries { get; set; } = 5;
 
-    /// <summary>Per-attempt timeout. Ignored when <see cref="HttpClient"/> is supplied.</summary>
+    /// <summary>
+    /// The time limit of one try. Default 30 seconds. Ignored when <see cref="HttpClient"/> is
+    /// supplied: that one's own <c>Timeout</c> applies.
+    /// </summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The time limit of the whole call, with every try and every wait. Default 60 seconds, or
+    /// the limit of one try when you made that longer.
+    /// </summary>
+    public TimeSpan? TotalTimeout { get; set; }
 
     /// <summary>
     /// Your own HttpClient — from IHttpClientFactory, or with a custom handler. When set,

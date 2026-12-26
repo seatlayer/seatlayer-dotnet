@@ -302,21 +302,25 @@ public sealed class PerformanceGroupsService
             cancellationToken);
 
     /// <summary>
-    /// Confirms external payment for a committed hold. A 202 response is in progress; poll
+    /// Confirms external payment for a committed hold. <c>BookActionId</c> names the booking, so the
+    /// SDK sends it again after a lost answer and it is made once. A 202 response is in progress; poll
     /// <see cref="RetrieveBookingAsync(string, string, CancellationToken)"/> until terminal.
     /// </summary>
-    public Task<IReadOnlyDictionary<string, object?>> BookHoldAsync(
+    public async Task<IReadOnlyDictionary<string, object?>> BookHoldAsync(
         string performanceGroupKey,
         string operationId,
         PerformanceGroupBookRequest request,
         CancellationToken cancellationToken = default)
-        => _client.PostAsync(
+    {
+        var (result, _) = await _client.PostSafeToRepeatAsync(
             Path(performanceGroupKey, $"/holds/{SeatLayerClient.Escape(operationId)}/book"),
             Body.Of(
                 ("bookActionId", request.BookActionId),
                 ("bookingRef", NormalizeBookingRef(request.BookingRef))),
             null,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+        return result;
+    }
 
     /// <summary>Returns a group booking action and its terminal or pending state.</summary>
     public Task<IReadOnlyDictionary<string, object?>> RetrieveBookingAsync(

@@ -7,12 +7,6 @@ using System.Web;
 
 namespace SeatLayer;
 
-internal enum MutationRetryPolicy
-{
-    None,
-    HeaderReplay,
-}
-
 /// <summary>
 /// The SeatLayer server API client.
 /// </summary>
@@ -45,19 +39,23 @@ public sealed class SeatLayerClient : IDisposable
     /// <summary>The public API.</summary>
     public const string DefaultBaseUrl = "https://api.seatlayer.io";
 
+    /// <summary>How long the whole call may take when neither limit was chosen.</summary>
+    private static readonly TimeSpan DefaultTotalTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>No limit: about the longest time a timer can hold.</summary>
+    private static readonly TimeSpan Endless = TimeSpan.FromDays(24);
+
     /// <summary>
-    /// The longest Retry-After the client waits through on its own, in seconds. A rate-limit
-    /// window rolls over within a minute. A longer wait goes back to the caller as the
-    /// exception, which carries the number, instead of blocking a request handler for it.
+    /// Reaching the API takes a moment or does not work. Given up early, a try leaves time for
+    /// the next one, which is safe for every call: nothing was sent.
     /// </summary>
-    private const double MaxRateLimitWait = 60;
-    private const double MaxUnavailableWait = 10;
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly string _secretKey;
     private readonly string _baseUrl;
-    private readonly int _maxRetries;
+    private readonly Retry.Limits _limits;
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
 
@@ -91,7 +89,7 @@ public sealed class SeatLayerClient : IDisposable
 
         _secretKey = secretKey;
         _baseUrl = options.BaseUrl.TrimEnd('/');
-        _maxRetries = options.MaxRetries;
+        _limits = LimitsFrom(options);
         _ownsHttpClient = options.HttpClient is null;
         _http = options.HttpClient ?? new HttpClient(new SocketsHttpHandler
         {
@@ -99,9 +97,11 @@ public sealed class SeatLayerClient : IDisposable
             AutomaticDecompression = DecompressionMethods.All,
             // A client that lives as long as the process must still notice a DNS change.
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            ConnectTimeout = ConnectTimeout,
         })
         {
-            Timeout = options.Timeout,
+            // Every try carries its own limit.
+            Timeout = Timeout.InfiniteTimeSpan,
         };
 
         Mode = secretKey.StartsWith("sk_test_", StringComparison.Ordinal) ? "test"
@@ -194,8 +194,8 @@ public sealed class SeatLayerClient : IDisposable
         => GetAsync("/v1/me", null, cancellationToken);
 
     /// <summary>
-    /// Escape hatch for surface this SDK does not wrap yet. Reads retain retries;
-    /// raw mutations are single-attempt because their replay contract is unknown.
+    /// Escape hatch for surface this SDK does not wrap yet. Reads are sent again like any
+    /// read; raw mutations are sent once, because their replay contract is unknown.
     /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> SendAsync(
         HttpMethod method,
@@ -204,8 +204,7 @@ public sealed class SeatLayerClient : IDisposable
         object? body = null,
         string? idempotencyKey = null,
         CancellationToken cancellationToken = default)
-        => SendCoreAsync(
-            method, path, query, body, idempotencyKey, MutationRetryPolicy.None, cancellationToken);
+        => SendCoreAsync(method, path, query, body, idempotencyKey, Repeat.Once, cancellationToken);
 
     private async Task<IReadOnlyDictionary<string, object?>> SendCoreAsync(
         HttpMethod method,
@@ -213,80 +212,86 @@ public sealed class SeatLayerClient : IDisposable
         IDictionary<string, string?>? query,
         object? body,
         string? idempotencyKey,
-        MutationRetryPolicy retryPolicy,
+        Repeat repeat,
         CancellationToken cancellationToken)
     {
-        var (status, content) = await SendRawAsync(
-            method, path, query, body, idempotencyKey, retryPolicy, "application/json", cancellationToken)
-            .ConfigureAwait(false);
-
-        return status == HttpStatusCode.NoContent || string.IsNullOrWhiteSpace(content)
-            ? new Dictionary<string, object?>()
-            : Json.ToDictionary(content);
+        var (result, _) = await SendJsonAsync(
+            method, path, query, body, idempotencyKey, repeat, cancellationToken).ConfigureAwait(false);
+        return result;
     }
 
-    /// <summary>
-    /// The retry loop shared by JSON and text responses. Returns the success status and the
-    /// raw body; error statuses become exceptions here, so both callers map errors the same way.
-    /// </summary>
-    private async Task<(HttpStatusCode Status, string Content)> SendRawAsync(
+    private async Task<(IReadOnlyDictionary<string, object?> Result, bool IsRepeated)> SendJsonAsync(
         HttpMethod method,
         string path,
         IDictionary<string, string?>? query,
         object? body,
         string? idempotencyKey,
-        MutationRetryPolicy retryPolicy,
+        Repeat repeat,
+        CancellationToken cancellationToken)
+    {
+        var (content, isRepeated) = await SendRawAsync(
+            method, path, query, body, idempotencyKey, repeat, "application/json", cancellationToken)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return (new Dictionary<string, object?>(), isRepeated);
+        }
+
+        try
+        {
+            return (Json.ToDictionary(content), isRepeated);
+        }
+        catch (JsonException error)
+        {
+            throw new SeatLayerConnectionException($"The answer to {method} {path} is not JSON.", error);
+        }
+    }
+
+    /// <summary>
+    /// The retry loop shared by JSON and text responses. Returns the raw success body, and
+    /// whether the call was sent more than once; error statuses become exceptions here, so
+    /// both callers map errors the same way.
+    /// </summary>
+    private async Task<(string Content, bool IsRepeated)> SendRawAsync(
+        HttpMethod method,
+        string path,
+        IDictionary<string, string?>? query,
+        object? body,
+        string? idempotencyKey,
+        Repeat repeat,
         string accept,
         CancellationToken cancellationToken)
     {
-        var url = _baseUrl + path;
-        if (query is not null)
-        {
-            var builder = new StringBuilder();
-            foreach (var pair in query)
-            {
-                if (pair.Value is null)
-                {
-                    continue;
-                }
-
-                builder.Append(builder.Length == 0 ? '?' : '&')
-                    .Append(HttpUtility.UrlEncode(pair.Key))
-                    .Append('=')
-                    .Append(HttpUtility.UrlEncode(pair.Value));
-            }
-
-            url += builder.ToString();
-        }
-
+        var url = _baseUrl + path + QueryString(query);
         var binaryPayload = body as BinaryPayload;
         var payload = body is null || binaryPayload is not null
             ? null
             : JsonSerializer.Serialize(body, JsonOptions);
 
-        // Only operations with exact server-side response replay get an automatic key.
-        // A caller key on any other mutation is forwarded, but cannot opt that operation
-        // into automatic retries.
-        string? resolvedKey = null;
-        if (method != HttpMethod.Get && method != HttpMethod.Head)
+        if (method == HttpMethod.Get || method == HttpMethod.Head)
         {
-            resolvedKey = idempotencyKey;
-            if (resolvedKey is null && retryPolicy == MutationRetryPolicy.HeaderReplay)
-            {
-                resolvedKey = Guid.NewGuid().ToString();
-            }
+            repeat = Repeat.Read;
+        }
 
+        // Only operations with exact server-side response replay get an automatic key. A
+        // caller key on any other mutation is forwarded, but does not make it safe to repeat.
+        // Resolved before the loop, so every try carries one key.
+        string? resolvedKey = null;
+        if (repeat != Repeat.Read)
+        {
+            resolvedKey = idempotencyKey
+                ?? (repeat == Repeat.HeaderReplay ? Guid.NewGuid().ToString() : null);
             if (resolvedKey is not null)
             {
                 IdempotencyKey.Validate(resolvedKey);
             }
         }
-        var retryAllowed = method == HttpMethod.Get || method == HttpMethod.Head
-            || retryPolicy == MutationRetryPolicy.HeaderReplay;
 
-        Exception? lastError = null;
+        var replayKey = repeat == Repeat.HeaderReplay ? resolvedKey : null;
+        // A long download is not cut short: it is being answered.
+        var retry = new Retry(repeat, _limits, cutFirstRead: accept == "application/json");
 
-        for (var attempt = 0; attempt < _maxRetries; attempt++)
+        while (true)
         {
             // A cancelled token stops the call here, before anything is sent. HttpClient
             // checks it too, but not every runtime does so before the handler runs.
@@ -309,44 +314,25 @@ public sealed class SeatLayerClient : IDisposable
             {
                 request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
             }
-            else if (!retryAllowed)
+            else if (repeat == Repeat.Once)
             {
                 // HttpClient sends a request without content again on its own when a kept
                 // connection turns out to be closed. One with content goes out once.
                 request.Content = new ByteArrayContent(Array.Empty<byte>());
             }
 
-            HttpResponseMessage response;
+            Exception failure;
+            TimeSpan? wait;
+            var limit = retry.Start();
+            using var tryLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            tryLimit.CancelAfter(limit);
             try
             {
-                response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                // A cancelled token is the caller's decision, not a transient fault.
-                throw;
-            }
-            catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
-            {
-                lastError = new SeatLayerConnectionException(
-                    $"Request to {method} {path} failed: {error.Message}", error);
-
-                if (retryAllowed && attempt < _maxRetries - 1)
-                {
-                    await DelayAsync(Jitter(attempt), cancellationToken).ConfigureAwait(false);
-                    continue;
-                }
-
-                throw lastError;
-            }
-
-            using (response)
-            {
-                var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
+                using var response = await _http.SendAsync(request, tryLimit.Token).ConfigureAwait(false);
+                var content = await response.Content.ReadAsStringAsync(tryLimit.Token).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                 {
-                    return (response.StatusCode, content);
+                    return (content, retry.IsRepeated);
                 }
 
                 // A proxy or WAF can answer with HTML; that must not become a parse crash
@@ -356,20 +342,97 @@ public sealed class SeatLayerClient : IDisposable
                     ? ids.FirstOrDefault()
                     : null;
                 var retryAfter = ParseRetryAfter(response, errorBody);
-                var status = (int)response.StatusCode;
-
-                if (retryAllowed && IsRetryable(status) && attempt < _maxRetries - 1
-                    && RetryDelay(status, attempt, retryAfter) is { } wait)
-                {
-                    await DelayAsync(wait, cancellationToken).ConfigureAwait(false);
-                    continue;
-                }
-
-                throw SeatLayerException.FromResponse(status, errorBody, requestId, retryAfter ?? 1.0);
+                var error = SeatLayerException.FromResponse(
+                    (int)response.StatusCode, errorBody, requestId, retryAfter ?? 1.0);
+                error.IdempotencyKey = replayKey;
+                failure = error;
+                wait = retry.AfterApiError(error, retryAfter);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A cancelled token is the caller's decision, not a transient fault.
+                throw;
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+            {
+                var timedOut = tryLimit.IsCancellationRequested;
+                failure = new SeatLayerConnectionException(
+                    $"Request to {method} {path} failed: "
+                    + (timedOut ? $"no answer within {limit.TotalSeconds:0.#} seconds." : error.Message),
+                    error)
+                {
+                    IdempotencyKey = replayKey,
+                };
+                wait = retry.AfterConnectionError(neverSent: !timedOut && NeverSent(error));
+            }
+
+            if (wait is null)
+            {
+                throw failure;
+            }
+
+            await Sleep(wait.Value, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Waits between two tries. A test replaces it to record the waits.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> Sleep { get; set; } = Task.Delay;
+
+    /// <summary>
+    /// True only when the request certainly never went out: no connection was made, so no byte
+    /// of it can have reached the API.
+    /// </summary>
+    private bool NeverSent(Exception error) => error switch
+    {
+        HttpRequestException failed => failed.HttpRequestError
+            is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+            or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError,
+        // The client's own HttpClient has one more limit, the one on connecting. A supplied
+        // one may have been waiting for the answer.
+        OperationCanceledException => _ownsHttpClient,
+        _ => false,
+    };
+
+    private static Retry.Limits LimitsFrom(SeatLayerClientOptions options)
+    {
+        var ofOneTry = Checked(options.HttpClient?.Timeout ?? options.Timeout, nameof(options.Timeout));
+        // An HttpClient whose limit nobody chose has 100 seconds, or none at all.
+        var isChosen = options.HttpClient is null
+            || (ofOneTry != TimeSpan.FromSeconds(100) && ofOneTry != Endless);
+        var total = options.TotalTimeout is { } chosen
+            ? Checked(chosen, nameof(options.TotalTimeout))
+            : isChosen && ofOneTry > DefaultTotalTimeout ? ofOneTry : DefaultTotalTimeout;
+        return new Retry.Limits(options.MaxRetries, ofOneTry, total, options.TotalTimeout is not null);
+    }
+
+    private static TimeSpan Checked(TimeSpan limit, string name)
+    {
+        if (limit == Timeout.InfiniteTimeSpan)
+        {
+            return Endless;
         }
 
-        throw lastError ?? new SeatLayerConnectionException("Request failed with no attempts made.", null);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit, TimeSpan.Zero, name);
+        return limit < Endless ? limit : Endless;
+    }
+
+    private static string QueryString(IDictionary<string, string?>? query)
+    {
+        var builder = new StringBuilder();
+        foreach (var pair in query ?? new Dictionary<string, string?>())
+        {
+            if (pair.Value is null)
+            {
+                continue;
+            }
+
+            builder.Append(builder.Length == 0 ? '?' : '&')
+                .Append(HttpUtility.UrlEncode(pair.Key))
+                .Append('=')
+                .Append(HttpUtility.UrlEncode(pair.Value));
+        }
+
+        return builder.ToString();
     }
 
     internal Task<IReadOnlyDictionary<string, object?>> GetAsync(
@@ -378,13 +441,14 @@ public sealed class SeatLayerClient : IDisposable
 
     /// <summary>
     /// A read whose success body is CSV, returned as raw text instead of decoded JSON.
-    /// Errors still arrive as JSON and map to the usual exceptions; reads keep their retries.
+    /// Errors still arrive as JSON and map to the usual exceptions, and it is sent again like
+    /// any read.
     /// </summary>
     internal async Task<string> GetCsvAsync(
         string path, IDictionary<string, string?>? query = null, CancellationToken cancellationToken = default)
     {
-        var (_, content) = await SendRawAsync(
-            HttpMethod.Get, path, query, null, null, MutationRetryPolicy.None, "text/csv", cancellationToken)
+        var (content, _) = await SendRawAsync(
+            HttpMethod.Get, path, query, null, null, Repeat.Read, "text/csv", cancellationToken)
             .ConfigureAwait(false);
         return content;
     }
@@ -399,7 +463,16 @@ public sealed class SeatLayerClient : IDisposable
         CancellationToken cancellationToken = default)
         => SendCoreAsync(
             HttpMethod.Post, path, null, body, idempotencyKey,
-            MutationRetryPolicy.HeaderReplay, cancellationToken);
+            Repeat.HeaderReplay, cancellationToken);
+
+    /// <summary>
+    /// For a change whose body names what it did, so sending it again changes nothing. A
+    /// repeated call's answer may be about an earlier try.
+    /// </summary>
+    internal Task<(IReadOnlyDictionary<string, object?> Result, bool IsRepeated)> PostSafeToRepeatAsync(
+        string path, object body, string? idempotencyKey, CancellationToken cancellationToken)
+        => SendJsonAsync(
+            HttpMethod.Post, path, null, body, idempotencyKey, Repeat.Safe, cancellationToken);
 
     internal Task<IReadOnlyDictionary<string, object?>> MutationWithHeaderReplayAsync(
         HttpMethod method, string path, object? body = null, string? idempotencyKey = null,
@@ -411,7 +484,7 @@ public sealed class SeatLayerClient : IDisposable
         IDictionary<string, string?>? query, CancellationToken cancellationToken)
         => SendCoreAsync(
             method, path, query, body, idempotencyKey,
-            MutationRetryPolicy.HeaderReplay, cancellationToken);
+            Repeat.HeaderReplay, cancellationToken);
 
     internal Task<IReadOnlyDictionary<string, object?>> PutAsync(
         string path, object body, CancellationToken cancellationToken = default)
@@ -445,39 +518,6 @@ public sealed class SeatLayerClient : IDisposable
 
     /// <summary>Percent-encodes a path segment, including slashes.</summary>
     internal static string Escape(string segment) => Uri.EscapeDataString(segment);
-
-    /// <summary>
-    /// Retry only what is safe to retry. 429 and 5xx are transient by definition; a 4xx
-    /// is the API saying the request itself is wrong, and retrying only burns rate-limit
-    /// budget and delays the error the caller needs to see.
-    /// </summary>
-    private static bool IsRetryable(int status)
-        => status is 429 or 408 || (status >= 500 && status < 600);
-
-    /// <summary>
-    /// Exponential with full jitter, so a fleet of workers limited at the same moment does
-    /// not retry in lockstep and re-limit itself.
-    /// </summary>
-    private static TimeSpan Jitter(int attempt)
-        => TimeSpan.FromSeconds(Random.Shared.NextDouble() * Math.Min(8.0, 0.25 * Math.Pow(2, attempt)));
-
-    /// <summary>
-    /// How long to wait before the next attempt, or null when the server asked for more than
-    /// the client waits: an earlier attempt could not succeed.
-    /// </summary>
-    private static TimeSpan? RetryDelay(int status, int attempt, double? retryAfter)
-    {
-        if (retryAfter is not { } seconds)
-        {
-            return status == 429 ? TimeSpan.FromSeconds(1) : Jitter(attempt);
-        }
-
-        var longest = status == 429 ? MaxRateLimitWait : MaxUnavailableWait;
-        return seconds <= longest ? TimeSpan.FromSeconds(seconds) : null;
-    }
-
-    private static Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
-        => delay <= TimeSpan.Zero ? Task.CompletedTask : Task.Delay(delay, cancellationToken);
 
     /// <summary>Seconds the server asked for, or null when it did not say.</summary>
     private static double? ParseRetryAfter(
