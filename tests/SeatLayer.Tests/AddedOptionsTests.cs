@@ -31,7 +31,10 @@ public class AddedOptionsTests
 
         // The order of an object's fields does not matter; everything else does.
         Assert.NotNull(sent);
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), JsonNode.Parse(sent)), sent);
+        var body = JsonNode.Parse(sent)!.AsObject();
+        // A hold's own key is another one in every call.
+        body.Remove("idempotencyKey");
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), body), sent);
     }
 
     /// <summary>

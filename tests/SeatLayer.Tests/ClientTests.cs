@@ -67,7 +67,10 @@ public class ClientTests
         {
             HttpClient = new HttpClient(handler),
             MaxRetries = maxRetries,
-        });
+        })
+        {
+            Sleep = (_, _) => Task.CompletedTask,
+        };
         return (client, handler);
     }
 
@@ -171,22 +174,21 @@ public class ClientTests
     [Fact]
     public async Task TicketReleaseMethodsUseWholeListBodyEscapedPathsAndSingleAttempts()
     {
-        var retryNow = new Dictionary<string, string> { ["Retry-After"] = "0" };
         var (client, handler) = Build(new[]
         {
             Ok("{\"releases\":[]}"),
-            Status((HttpStatusCode)429, "{\"error\":\"rate_limited\"}", retryNow),
-            Status((HttpStatusCode)429, "{\"error\":\"rate_limited\"}", retryNow),
+            Status(HttpStatusCode.ServiceUnavailable, "{\"error\":\"unavailable\"}"),
+            Status(HttpStatusCode.ServiceUnavailable, "{\"error\":\"unavailable\"}"),
         });
 
         await client.Events.ListTicketReleasesAsync("ev / main");
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(() => client.Events.UpdateTicketReleasesAsync(
+        await Assert.ThrowsAsync<SeatLayerException>(() => client.Events.UpdateTicketReleasesAsync(
             "ev / main",
             new TicketReleaseReplaceRequest
             {
                 Releases = new[] { new TicketReleaseInput { Name = "Early bird", Price = 18 } },
             }));
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Events.CloseTicketReleaseAsync("ev / main", "rel / one"));
 
         Assert.Equal(3, handler.Calls.Count);
@@ -211,13 +213,12 @@ public class ClientTests
             "\"revision\":7,\"changedBy\":\"api-key:key_1\",\"changedAt\":123,\"audit\":[" +
             "{\"id\":\"eca_1\",\"from\":null,\"to\":{\"id\":\"ec_touring\",\"version\":3}," +
             "\"revision\":7,\"actor\":\"api-key:key_1\",\"createdAt\":123}]}";
-        var retryNow = new Dictionary<string, string> { ["Retry-After"] = "0" };
         var (client, handler) = Build(new[]
         {
             Ok(binding),
             Ok(binding),
             Ok("{\"configuration\":null,\"revision\":8,\"changedBy\":null,\"changedAt\":null,\"audit\":[]}"),
-            Status((HttpStatusCode)429, "{\"error\":\"rate_limited\"}", retryNow),
+            Status(HttpStatusCode.ServiceUnavailable, "{\"error\":\"unavailable\"}"),
         });
 
         var retrieved = await client.Events.RetrieveConfigurationBindingAsync("ev / main");
@@ -231,7 +232,7 @@ public class ClientTests
         var detached = await client.Events.UpdateConfigurationBindingAsync(
             "ev / main",
             new EventConfigurationBindingUpdateRequest { ExpectedRevision = 7, Configuration = null });
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Events.UpdateConfigurationBindingAsync(
                 "ev_1",
                 new EventConfigurationBindingUpdateRequest { ExpectedRevision = 8, Configuration = null }));
@@ -516,20 +517,20 @@ public class ClientTests
     }
 
     [Fact]
-    public async Task BookingWithCallerKeyRemainsSingleAttempt()
+    public async Task ACallerKeyOnABookingIsSentOnEveryTry()
     {
         var (client, handler) = Build(new[]
         {
-            Status((HttpStatusCode)429, "{\"error\":\"rate_limited\"}",
-                new Dictionary<string, string> { ["Retry-After"] = "0" }),
+            Status(HttpStatusCode.ServiceUnavailable, "{\"error\":\"unavailable\"}"),
+            Ok("{\"booked\":[\"A-1\"]}"),
         });
 
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
-            () => client.Inventory.BookLabelsAsync(
-                "ev_1", new[] { "A-1" }, "order-42", idempotencyKey: "request-42"));
+        await client.Inventory.BookLabelsAsync(
+            "ev_1", new[] { "A-1" }, "order-42", idempotencyKey: "request-42");
 
-        Assert.Single(handler.Calls);
-        Assert.Equal("request-42", handler.Calls[0].Headers.GetValues("Idempotency-Key").Single());
+        Assert.Equal(2, handler.Calls.Count);
+        Assert.All(handler.Calls, call =>
+            Assert.Equal("request-42", call.Headers.GetValues("Idempotency-Key").Single()));
     }
 
     [Fact]
@@ -537,11 +538,10 @@ public class ClientTests
     {
         var (client, handler) = Build(new[]
         {
-            Status((HttpStatusCode)429, "{\"error\":\"rate_limited\"}",
-                new Dictionary<string, string> { ["Retry-After"] = "0" }),
+            Status(HttpStatusCode.ServiceUnavailable, "{\"error\":\"unavailable\"}"),
         });
 
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.SendAsync(
                 HttpMethod.Post, "/v1/events", body: new { chartId = "c_1" }, idempotencyKey: "raw-42"));
 
@@ -949,6 +949,6 @@ public class ClientTests
         var release = update.RootElement.GetProperty("releases")[0];
         Assert.Equal(12.50m, release.GetProperty("price").GetDecimal());
         Assert.Equal(19.99m, release.GetProperty("previousPrice").GetDecimal());
-        Assert.Equal("seatlayer-dotnet/0.12.0", handler.Calls[0].Headers.UserAgent.ToString());
+        Assert.Equal("seatlayer-dotnet/0.13.0", handler.Calls[0].Headers.UserAgent.ToString());
     }
 }

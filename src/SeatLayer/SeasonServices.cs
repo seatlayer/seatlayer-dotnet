@@ -1673,7 +1673,7 @@ public sealed class SeasonsService
             Path(seasonKey, "/renewal-hosted"), request?.ToQuery(), cancellationToken);
 
     /// <summary>
-    /// Makes a new renewal link for one holder; the old link stops working. Never retried: the
+    /// Makes a new renewal link for one holder; the old link stops working. Sent once: the
     /// new link is revealed once.
     /// </summary>
     public Task<IReadOnlyDictionary<string, object?>> RotateSeasonRenewalOfferLinkAsync(

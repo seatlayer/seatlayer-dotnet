@@ -16,12 +16,18 @@ public class SeasonTests
         {
             HttpClient = new HttpClient(handler),
             MaxRetries = maxRetries,
-        });
+        })
+        {
+            Sleep = (_, _) => Task.CompletedTask,
+        };
         return (client, handler);
     }
 
     private static (HttpStatusCode, string, IDictionary<string, string>) Ok()
         => (HttpStatusCode.OK, "{}", new Dictionary<string, string>());
+
+    private static (HttpStatusCode, string, IDictionary<string, string>) Unavailable()
+        => (HttpStatusCode.ServiceUnavailable, "{\"error\":\"unavailable\"}", new Dictionary<string, string>());
 
     private static (HttpStatusCode, string, IDictionary<string, string>) RateLimited()
         => ((HttpStatusCode)429, "{\"error\":\"rate_limited\"}",
@@ -861,9 +867,9 @@ public class SeasonTests
     [Fact]
     public async Task RenewalIntentAndDeclineAreSingleAttemptAndDeclineSendsTheReason()
     {
-        var (client, handler) = Build(new[] { RateLimited(), Ok(), Ok() }, maxRetries: 3);
+        var (client, handler) = Build(new[] { Unavailable(), Ok(), Ok() }, maxRetries: 3);
 
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Seasons.CreateSeasonRenewalIntentAsync("sea_1", "offer_1"));
         await client.Seasons.DeclineSeasonRenewalOfferAsync("sea/a", "offer/1", "Moving away");
         await client.Seasons.DeclineSeasonRenewalOfferAsync("sea_1", "offer_1");
@@ -945,13 +951,13 @@ public class SeasonTests
     public async Task UnsupportedSeasonMutationsAreNeverRetried()
     {
         var (client, handler) = Build(
-            new[] { RateLimited(), RateLimited(), RateLimited() }, maxRetries: 3);
+            new[] { Unavailable(), Unavailable(), Unavailable() }, maxRetries: 3);
 
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Seasons.RotateSeasonRenewalOfferLinkAsync("sea_1", "offer_1"));
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Seasons.ResendSeasonOrderTicketsAsync("sea_1", "ord_1"));
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Seasons.ResendSeasonRenewalOfferAsync("sea_1", "offer_1"));
 
         Assert.Equal(3, handler.Calls.Count);
@@ -981,9 +987,9 @@ public class SeasonTests
     [Fact]
     public async Task ShowOnceBuyerSessionMintIsNeverRetried()
     {
-        var (client, handler) = Build(new[] { RateLimited() }, maxRetries: 3);
+        var (client, handler) = Build(new[] { Unavailable() }, maxRetries: 3);
 
-        await Assert.ThrowsAsync<SeatLayerRateLimitException>(
+        await Assert.ThrowsAsync<SeatLayerException>(
             () => client.Seasons.CreateSeasonBuyerAccessSessionAsync(
                 "sea_1", new SeasonBuyerAccessSessionRequest
                 {
