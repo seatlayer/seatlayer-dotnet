@@ -974,6 +974,6 @@ public class ClientTests
         var release = update.RootElement.GetProperty("releases")[0];
         Assert.Equal(12.50m, release.GetProperty("price").GetDecimal());
         Assert.Equal(19.99m, release.GetProperty("previousPrice").GetDecimal());
-        Assert.Equal("seatlayer-dotnet/0.13.0", handler.Calls[0].Headers.UserAgent.ToString());
+        Assert.Equal("seatlayer-dotnet/1.0.0", handler.Calls[0].Headers.UserAgent.ToString());
     }
 }

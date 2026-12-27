@@ -40,9 +40,9 @@ public class SeasonTests
     }
 
     [Fact]
-    public async Task MapsAll94SeasonOperationsAndExactReplayClasses()
+    public async Task MapsAll104SeasonOperationsAndExactReplayClasses()
     {
-        var (client, handler) = Build(Enumerable.Range(0, 94).Select(_ => Ok()));
+        var (client, handler) = Build(Enumerable.Range(0, 104).Select(_ => Ok()));
         var seasons = client.Seasons;
 
         await seasons.ListSeasonsAsync(new SeasonListRequest
@@ -273,6 +273,21 @@ public class SeasonTests
         {
             CategoryKeys = new[] { "club_tables" }, IdempotencyKey = "tables-1",
         });
+        await seasons.ListSeasonChannelsAsync("sea/a");
+        await seasons.CreateSeasonChannelAsync("sea/a", new SeasonChannelCreateRequest
+        {
+            Name = "Members", AccessIntent = "hosted_link", ReleaseAt = 1812960000000,
+            IdempotencyKey = "channel-1",
+        });
+        await seasons.UpdateSeasonChannelAsync("sea/a", "chn/1", new SeasonChannelUpdateRequest { ReleaseAt = null });
+        await seasons.ListSeasonChannelSeatsAsync("sea/a");
+        await seasons.UpdateSeasonChannelAssignmentsAsync("sea/a", null, new[] { "F-1", "F-2" });
+        await seasons.GiveBackSeasonChannelSeatsAsync("sea/a", "chn/1");
+        await seasons.ArchiveSeasonChannelAsync("sea/a", "chn/1");
+        await seasons.CreateSeasonAccessLinkAsync(
+            "sea/a", "chn/1", new AccessLinkCreateRequest { Label = "Newsletter", MaxQuantity = 4 });
+        await seasons.ListSeasonAccessLinksAsync("sea/a", "chn/1");
+        await seasons.RevokeSeasonAccessLinkAsync("sea/a", "chn/1", "lnk/1", endActiveSessions: true);
 
         var expected = new (HttpMethod Method, string Url)[]
         {
@@ -370,9 +385,19 @@ public class SeasonTests
             (HttpMethod.Put, "https://api.seatlayer.io/v1/seasons/sea%2Fa/standing-areas"),
             (HttpMethod.Get, "https://api.seatlayer.io/v1/seasons/sea%2Fa/tables"),
             (HttpMethod.Put, "https://api.seatlayer.io/v1/seasons/sea%2Fa/tables"),
+            (HttpMethod.Get, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels"),
+            (HttpMethod.Post, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels"),
+            (HttpMethod.Patch, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels/chn%2F1"),
+            (HttpMethod.Get, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels/seats"),
+            (HttpMethod.Post, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels/assignments"),
+            (HttpMethod.Post, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels/chn%2F1/give-back"),
+            (HttpMethod.Post, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels/chn%2F1/archive"),
+            (HttpMethod.Post, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels/chn%2F1/access-links"),
+            (HttpMethod.Get, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels/chn%2F1/access-links"),
+            (HttpMethod.Delete, "https://api.seatlayer.io/v1/seasons/sea%2Fa/channels/chn%2F1/access-links/lnk%2F1?endActiveSessions=1"),
         };
 
-        Assert.Equal(94, handler.Calls.Count);
+        Assert.Equal(104, handler.Calls.Count);
         Assert.Null(handler.Calls[26].Body);
         Assert.Equal(expected.Length, handler.Calls.Count);
         for (var index = 0; index < expected.Length; index++)
@@ -391,9 +416,9 @@ public class SeasonTests
             [55] = null, [56] = null, [58] = "prices-1", [60] = "plan-perf-1",
             [61] = "plan-perf-2", [62] = "past-1", [66] = "refund-1", [67] = "cancel-order-1",
             [68] = "cancel-date-1", [80] = "refund-date-1", [85] = "renew-1", [86] = null,
-            [87] = "block-1", [89] = null, [91] = "areas-1", [93] = "tables-1",
+            [87] = "block-1", [89] = null, [91] = "areas-1", [93] = "tables-1", [95] = "channel-1",
         };
-        Assert.Equal(30, replayKeys.Count);
+        Assert.Equal(31, replayKeys.Count);
         for (var index = 0; index < handler.Calls.Count; index++)
         {
             if (replayKeys.TryGetValue(index, out var key))
@@ -463,8 +488,18 @@ public class SeasonTests
             [91] = "{\"areas\":[{\"areaId\":\"north\",\"maxPlaces\":250},{\"areaId\":\"south\"}]}",
             [92] = null,
             [93] = "{\"categoryKeys\":[\"club_tables\"]}",
+            [94] = null,
+            [95] = "{\"name\":\"Members\",\"accessIntent\":\"hosted_link\",\"releaseAt\":1812960000000}",
+            [96] = "{\"releaseAt\":null}",
+            [97] = null,
+            [98] = "{\"channelId\":null,\"labels\":[\"F-1\",\"F-2\"]}",
+            [99] = null,
+            [100] = null,
+            [101] = "{\"label\":\"Newsletter\",\"maxQuantity\":4}",
+            [102] = null,
+            [103] = null,
         };
-        Assert.Equal(46, bodies.Count);
+        Assert.Equal(56, bodies.Count);
         foreach (var (index, body) in bodies)
         {
             if (body is null)
