@@ -42,11 +42,21 @@ dotnet add package SeatLayer
 Or pin it in your project file:
 
 ```xml
-<PackageReference Include="SeatLayer" Version="0.14.0" />
+<PackageReference Include="SeatLayer" Version="1.0.0" />
 ```
 
 `SeatLayer` is published on NuGet. Requires .NET 8 or newer. **No package dependencies**: `HttpClient`, `System.Text.Json` and
 `HMACSHA256` all ship with the framework, so the SDK forces no version on your application.
+
+### Versions
+
+From 1.0.0 on, a 1.x update can add calls, options and answer fields, but it never removes or
+renames one, so your code keeps working. An update may drop a .NET version that its makers no longer
+support.
+
+**Coming from 0.x?** Set the version to `1.0.0`. The
+[changelog](https://github.com/seatlayer/seatlayer-dotnet/blob/main/CHANGELOG.md) says what to check
+in your code.
 
 ## Quick start
 
